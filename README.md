@@ -11,6 +11,29 @@ Horai 为 Unity 客户端和 .NET 游戏服务器提供固定步帧同步。**�
 | 服务端使用其他语言 | [选择接入方式](#其他语言的服务器) |
 | 想先在本机跑通一局 | [可选的双客户端示例](Templates/Battle/README.md) |
 
+## 一次操作怎样到达双方
+
+```mermaid
+sequenceDiagram
+    participant A as A 的对局管理器
+    participant S as 项目战斗服
+    participant B as B 的对局管理器
+    A->>S: 网络层可靠发送 Submit，携带请求序号
+    S-->>A: 只向提交者回传裁定
+    alt 本次请求进入确认帧
+        S->>S: Poll 提交有序命令和帧末状态
+        S-->>A: Frame 和可靠进度
+        S-->>B: 同一步 Frame 和可靠进度
+        A->>A: Receive 后 Update，读取确认分数
+        B->>B: Receive 后 Update，读取确认分数
+    else 请求被拒绝
+        A->>A: 结束等待，按裁定更新提示
+        Note over S,B: 继续推进对局，不广播被拒绝的操作
+    end
+```
+
+图中只画正常路径。裁定与确认帧可能跨信道乱序到达。A 不能凭一次发送成功或收到排队通知就修改分数，B 也无需收到 A 的私人回执。
+
 ## 安装
 
 ### Unity 客户端
@@ -44,7 +67,7 @@ dotnet pack Packages/com.horai.tempo/DotNet~/Horai.csproj -c Release -o ./feed
   <HoraiIncludeServer>true</HoraiIncludeServer>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Horai" Version="0.1.0" />
+  <PackageReference Include="Horai" Version="[0.2.0]" />
 </ItemGroup>
 ```
 
@@ -83,11 +106,15 @@ public sealed class BattleClient : IDisposable
             (packet, reliable) => send(packet.ToArray(), reliable), State);
     }
 
+    // 请求结束只用于清除等待标记。分数始终从规则状态读取。
+    public void WatchResults(Action<RealtimeInputRequest, InputRuling> onResult)
+        => Client.InputCompleted += onResult;
+
     public bool AddPoint(out uint sequence)
     {
         uint step = Client.Session.Driver.ConfirmedStep;
         sequence = 0;
-        if (step == uint.MaxValue) return false;
+        if (State.IsTerminal || Client.Phase != SessionPhase.Online || step == uint.MaxValue) return false;
         uint expiry = (uint)Math.Min((ulong)step + 40, uint.MaxValue);
         return Client.TrySubmit(step + 1, expiry, 1, 1, out sequence);
     }
@@ -108,6 +135,10 @@ public sealed class BattleClient : IDisposable
 | 网络接收 | 解开项目外层消息，复制仍需使用的字节，排入驱动线程。调用 Receive 时传入该连接建立时捕获的 ConnectionToken，首次为 0。不要给旧包补上新令牌 |
 | Unity Update | 先处理接收队列，再调用一次 `battle.Tick(Time.realtimeSinceStartupAsDouble, Time.unscaledDeltaTime)`。断线期间继续驱动，退出对局时 Dispose |
 | 按钮与显示 | 点击一次调用 `battle.AddPoint(out var seq)`。返回 true 只表示请求已接管。显示分数读 `battle.State.Score`，不要在点击、回执和确认帧中重复加分 |
+
+创建客户端后只注册一次 `battle.WatchResults((input, ruling) => OnResult(input.Sequence, ruling.Disposition))`。由项目实现 OnResult，按原序号结束等待或显示失败。提交步用于检查接收范围，执行步由服务端确定。`Applied` 表示命令已进入相应确认步，规则还会检查参数和胜负条件，不代表一定加分。
+
+**涉及资产时**，在首次提交前启用 `EnableResultJournal` 并检查返回值。业务侧用 `TryPeekResult` 取出结果，幂等持久化后才调用 `AcknowledgeResult`。后台日志模式使用 `TryQueueAcknowledgements`，继续 Update 等待落盘。默认模式直接接收完成事件，没有持久化结果队列。客户端确认不能替代服务端入账。
 
 可靠通道承载操作、裁定、进度和补帧。实时确认帧使用不可靠有序通道。TCP 或 WebSocket 可以传递这两类逻辑消息，仍要保留标志，并处理消息边界和队头阻塞。已有网络层需负责鉴权、传输保护和连接生命周期。
 
@@ -140,7 +171,7 @@ public static class BattleHost
         return true;
     }
 
-    // 每局只 Poll 一次，逐帧通知宿主向所有当前连接发送。
+    // 每轮对每个房间只 Poll 一次，逐帧通知宿主向所有当前连接发送。
     public static void Tick(HoraiRoom room, TimeSpan now, bool occupied,
                             Action<uint> broadcast)
     {
@@ -157,7 +188,14 @@ public static class BattleHost
     {
         var packet = new byte[RealtimeFrameWire.PacketLimit];
         int n = room.WriteFrame(step, generation, sequence, packet);
-        if (n > 0) send(packet[..n], false);
+        if (n <= 0) throw new InvalidOperationException("确认帧不在历史窗口内");
+        send(packet[..n], false);
+        // 为便于接线，示例每步都发送进度。项目可以合并进度，但要覆盖最后一步。
+        if (step == room.Step)
+        {
+            int size = room.WriteProgress(generation, packet);
+            send(packet[..size], true);
+        }
     }
 }
 ```
@@ -165,7 +203,11 @@ public static class BattleHost
 1. **绑定**。调用 Create 后，对每条已认证连接调用 `room.Bind(actor, generation, peerContract)`，失败拒绝接入。首次用当前单调时间和真实占用情况调用 Tick，房间进入 Running 后才接纳操作。
 2. **分流**。用 `PacketHeader.TryRead` 识别包类型并检查代次。Submit、Query、RecoveryQuery 交给 OnInput。Repair 单独处理，见下表。收到重复请求时沿用原序号。
 3. **推进**。由服务器时钟定期调用 Tick，now 为单调递增的累计时间。broadcast 对每位玩家调用 SendFrame，包括发送者。即使没有玩家操作也要推进空帧。时间和帧号由服务器决定。
-4. **收尾**。无人在线时继续轮询排空。比赛结果和奖励由业务服务器按唯一业务键幂等入账。关闭后释放房间。
+4. **收尾**。玩法可实现 `ITerminalRule.IsTerminal`，只根据快照能恢复的字段判断胜负。一次 Tick 追赶多步时，房间在首次满足条件的提交步停下。业务服务器通过 `room.CopyCommittedState` 读取完整状态，按唯一业务键幂等入账。继续轮询至保留期结束，期间允许重连和裁定查询。关闭后释放房间。
+
+服务端的 send 应当按连接入队。队列已满或连接关闭时，由项目标记该连接需恢复，继续向其他连接发布。示例为清晰起见复制消息，实际项目可按连接复用缓冲。确认帧、进度交给 `Receive`，项目自定义的快照和哈希消息按下表单独处理。
+
+如果需要记录每个中间步，可使用 `room.Poll(now, occupied, onCommitted)`。回调收到步号、只在本次调用有效的只读状态和哈希，不在回调中调用房间或发放奖励。回调抛错时该步已提交，需要从存储重新打开房间。
 
 ## 补帧与重连
 
@@ -173,11 +215,13 @@ public static class BattleHost
 
 | 场景 | 项目接入点 |
 |---|---|
-| 丢帧或缺失末帧 | 服务端定期用 WriteProgress 可靠发送封帧进度。收到 Repair 后用 TryReadRepairRange 解析区间，对每步调用 WriteRepair 可靠补发。历史不足时返回 RepairUnavailable |
-| 帧末校验 | 取 TryGetStateHash 返回的实际采样帧和哈希，通过认证信道发送。客户端调用 Session.ObserveHash，比较同帧确认态 |
+| 丢帧或缺失末帧 | 服务端定期用 WriteProgress 可靠发送封帧进度。收到 Repair 后核对连接、代次和信道，将包头后的载荷交给 TrySendRepairs，使用至少 PacketLimit 字节的临时缓冲并同步复制或发送。历史不足时返回一次 RepairUnavailable |
+| 帧末校验 | 用已提交的步号调用 TryGetStateHash，仅在返回 true 时取该步哈希，通过认证信道发送。客户端调用 Session.ObserveHash，比较同帧确认态 |
 | 连接中断 | 调用 Session.Disconnected 并继续 Tick。按 ConnectRequested 的令牌重新鉴权，服务端 Bind 更大代次，客户端调用 Client.Reconnect |
-| 中途加入或恢复 | 宿主提供已授权的快照、帧号与对应哈希。首次在线加入可用 InstallVerifiedSnapshot。恢复时按 SnapshotRequested 令牌调用 BeginVerifiedSnapshot 和 Session.Chunk，追帧至 Online |
-| 服务器重启 | 用 HoraiRoom.Open 读取可信检查点。先按实际占用 Poll，再检查 ReadyForAdmission、绑定连接和下发快照。多节点部署还需由存储校验写入任期 |
+| 中途加入或恢复 | 宿主提供已授权的快照、帧号与对应哈希。首次在线加入可用 InstallVerifiedSnapshot。恢复时按 SnapshotRequested 令牌调用 BeginVerifiedSnapshot 和 Session.Chunk，追帧至 Online。做恢复验收时再等安装后的同帧哈希确认，已终局则核对最终步、哈希和结果。自定义传输可选用 SnapshotWire 编解码元信息和分块 |
+| 服务器重启 | 用 HoraiRoom.Open 读取可信检查点。先按实际占用 Poll，再检查 ReadyForAdmission，按 LastGeneration 为对应席位分配更大的代次，绑定连接和下发快照。多节点部署还需由存储校验写入任期 |
+
+重连时复用原客户端，保留原始请求序号。只有新连接认证通过才换代。先按连接令牌过滤迟到回调，再按恢复请求号与传输编号过滤旧分块。换代不会自动恢复项目的登录信息。遇到 `HistoryUnavailable` 时按原业务键查账，避免为同一笔业务生成新请求。
 
 完整的消息分流可参考[服务端示例](Templates/Battle/Server/BattleServer.cs)和[客户端示例](Templates/Battle/Shared/Player.cs)。包含手牌、迷雾等隐藏信息的玩法应先按权限生成可见视图，不能把完整世界快照发送给无权读取的客户端。
 

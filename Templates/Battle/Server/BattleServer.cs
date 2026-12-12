@@ -21,7 +21,6 @@ sealed class BattleServer : IDisposable
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly IBattleStore store;
     readonly IBattleAuthenticator lobby=new LocalLobby();
-    readonly SingleInFlightSnapshotSender inspection=new(GameRule.Size,2,5,GameRule.Size);
     readonly byte[] packet=new byte[RealtimeFrameWire.PacketLimit];
     readonly HoraiRoom room;
     public int Port => ((IPEndPoint)listener.LocalEndpoint).Port;
@@ -44,14 +43,32 @@ sealed class BattleServer : IDisposable
     }
 
     // 在同一轮串行处理里取得帧号、快照和哈希，避免发送过程中房间推进导致三者错位。
-    void Snapshot(Peer p)
+    void Snapshot(Peer p,long request=0)
     {
         double now=clock.Elapsed.TotalSeconds;
         if(!room.TryBeginSnapshot(p.Sender,now,out var t)) throw new InvalidDataException();
-        p.Link.Send(Kind.Snapshot,Wire.Pack(w=>{
-            w.Write(t.Id); w.Write(t.Step); w.Write(t.Crc); w.Write(room.StateHash());
-            for(int i=0;i<t.ChunkCount;i++) w.Write(p.Sender.ReadChunk(t.Id,i,now).ToArray());
-        }));
+        if(request==0)
+        {
+            // 主动推送的初始快照与旧客户端的空 Fetch 保留原有格式。
+            p.Link.Send(Kind.Snapshot,Wire.Pack(w=>{
+                w.Write(t.Id); w.Write(t.Step); w.Write(t.Crc); w.Write(room.StateHash());
+                for(int i=0;i<t.ChunkCount;i++) w.Write(p.Sender.ReadChunk(t.Id,i,now).ToArray());
+            }));
+        }
+        else
+        {
+            // 主动恢复请求携带本次令牌。元信息和分块分别封装，末块允许更短。
+            var header=new byte[SnapshotWire.HeaderBytes];
+            SnapshotWire.WriteHeader(header,request,t,room.StateHash());
+            p.Link.Send(Kind.SnapshotHeader,header);
+            for(int i=0;i<t.ChunkCount;i++)
+            {
+                var raw=p.Sender.ReadChunk(t.Id,i,now);
+                var chunk=new byte[SnapshotWire.ChunkHeaderBytes+raw.Length];
+                SnapshotWire.WriteChunk(chunk,request,t.Id,i,raw.Span);
+                p.Link.Send(Kind.SnapshotChunk,chunk);
+            }
+        }
         // 示例已把所有分块复制进独立消息，可以结束传输。异步零拷贝发送需要持有租约直到网络写完。
         p.Sender.Complete(t.Id);
     }
@@ -68,7 +85,7 @@ sealed class BattleServer : IDisposable
             // 先预留新代次，再绑定到权威房间。中途失败可以跳号，但不能复用已发放的代次。
             ushort next=store.Next(actor);
             // 认证通过才进入占用状态，不能让新玩家提交到尚未恢复的空房间。
-            if(store.Award==null && room.Phase is RoomPhase.Waiting or RoomPhase.Retained)
+            if(!room.IsTerminal && room.Phase is RoomPhase.Waiting or RoomPhase.Retained)
             {
                 room.Poll(clock.Elapsed,true);
                 if(!room.ReadyForAdmission) throw new InvalidDataException();
@@ -79,28 +96,34 @@ sealed class BattleServer : IDisposable
             p.Generation=next;
             p.Link.Send(Kind.Welcome,Wire.Pack(w=>{w.Write(next);w.Write(Game.Contract.Encode());}));
             Snapshot(p);
-            if(store.Award!=null) End(p);
+            if(room.IsTerminal) End(p);
             return;
         }
-        if(kind==Kind.Fetch) { Snapshot(p); return; }
+        if(kind==Kind.Fetch)
+        {
+            if(bytes.Length==0) { Snapshot(p); return; }
+            if(bytes.Length!=sizeof(long)) throw new InvalidDataException();
+            long request=System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes);
+            if(request<=0) throw new InvalidDataException();
+            Snapshot(p,request);
+            return;
+        }
         if(kind!=Kind.Reliable || !PacketHeader.TryRead(bytes,1,out var header) ||
             header.ConnectionGeneration!=p.Generation || header.Flags!=PacketFlags.ReliableOrdered)
             throw new InvalidDataException();
         // 补帧只重发已经封定的历史，不重新执行规则。历史已淘汰时明确通知对端改用快照。
         if(header.MessageType==RealtimeFrameWire.Repair)
         {
-            if(!RealtimeFrameWire.TryReadRepairRange(bytes.AsSpan(PacketHeader.ByteSize),out var lo,out var hi))
-                throw new InvalidDataException();
-            // 步号上限仍是合法的最后一步。用更宽的游标避免遍历到末帧后绕回零。
-            for(ulong i=lo;i<=hi;i++)
+            bool SendRepair(ReadOnlySpan<byte> body)
             {
-                int n=room.WriteRepair((uint)i,p.Generation,packet);
-                if(n==0) n=RealtimeFrameWire.WriteRepair(packet,p.Generation,(uint)i,true);
-                p.Link.Send(Kind.Reliable,packet[..n]);
+                p.Link.Send(Kind.Reliable,body.ToArray());
+                return true;
             }
+            if(!room.TrySendRepairs(bytes.AsSpan(PacketHeader.ByteSize),p.Generation,packet,SendRepair))
+                throw new InvalidDataException();
             return;
         }
-        if(store.Award!=null && header.MessageType==RealtimeInputWire.Submit) { End(p); return; }
+        // 终局仍须对重发请求返回原裁定。新的提交由房间明确拒绝。
         // 裁定只返回给提交者，双方真正执行的是 Tick 随后广播的确认帧。
         if(!room.TryWriteReply(p.Actor,bytes,true,packet,out int written)) throw new InvalidDataException();
         p.Link.Send(Kind.Reliable,packet[..written]);
@@ -109,21 +132,33 @@ sealed class BattleServer : IDisposable
     // 例局在第三次有效操作时停止。重启先从已提交状态重新推导，覆盖提交后、结算前退出的窗口。
     void CheckFinish()
     {
-        if(Step==0 && store.Award==null) return;
-        var now=clock.Elapsed.TotalSeconds;
-        if(!room.TryBeginSnapshot(inspection,now,out var t)) throw new InvalidOperationException();
+        if(!room.IsTerminal && store.Award==null) return;
+        Span<byte> bytes=stackalloc byte[GameRule.Size];
+        room.CopyCommittedState(bytes);
         var rule=new GameRule();
-        rule.Load(inspection.ReadChunk(t.Id,0,now).Span);
-        inspection.Complete(t.Id);
-        if(store.Award!=null && rule.Count<3) throw new InvalidDataException("终局与检查点不一致");
-        if(rule.Count>=3 && !store.Settle(new Result("practice",Step,Hash,rule.Score)))
+        rule.Load(bytes);
+        if(!rule.IsTerminal)
+        {
+            if(Step!=uint.MaxValue || store.Award!=null) throw new InvalidDataException("终局与检查点不一致");
+            // 步号耗尽时只发布最后状态，未满足玩法条件不得入账。
+            return;
+        }
+        if(!store.Settle(new Result("practice",Step,Hash,rule.Score)))
             throw new InvalidDataException("终局记录冲突");
     }
 
     // 向客户端重复发送同一份已保存的结果，不在发送时再次入账。
     void End(Peer p)
     {
-        var result=store.Award!;
+        var result=store.Award;
+        if(result==null)
+        {
+            Span<byte> state=stackalloc byte[GameRule.Size];
+            room.CopyCommittedState(state);
+            var rule=new GameRule();
+            rule.Load(state);
+            result=new Result("practice",Step,Hash,rule.Score);
+        }
         p.Link.Send(Kind.End,Wire.Pack(w=>{
             w.Write(result.Step); w.Write(result.Hash); w.Write(result.Score);
         }));
@@ -131,6 +166,13 @@ sealed class BattleServer : IDisposable
 
     public void Tick()
     {
+        if(Closed) return;
+        // 终局后先检查保留期限，即使此轮轮询迟到，也不得接纳已经过期的连接。
+        if(room.IsTerminal)
+        {
+            room.Poll(clock.Elapsed,false);
+            if(Closed) return;
+        }
         if(listener.Pending() && peers.Count<8) peers.Add(new Peer(listener.AcceptTcpClient()));
         foreach(var p in peers.ToArray())
         {
@@ -142,7 +184,7 @@ sealed class BattleServer : IDisposable
             catch(Exception e) when(e is IOException or SocketException or InvalidDataException or FormatException)
             { if(room.NeedsReload) throw; Remove(p); }
         }
-        if(Closed || store.Award!=null) return;
+        if(Closed || room.IsTerminal) return;
         if(Step==0 && room.Phase==RoomPhase.Waiting && !peers.Any(p=>p.Actor>=0)) return;
         // 一次轮询可能封出零帧或多帧。记住旧进度，对每条连接逐步发布差集，不能只发最后一帧。
         uint before=Step;
@@ -162,7 +204,7 @@ sealed class BattleServer : IDisposable
                         p.Link.Send(Kind.Digest,Wire.Pack(w=>{ w.Write((uint)i); w.Write(hash); }));
                 }
                 if(Step!=before) p.Link.Send(Kind.Reliable,packet[..room.WriteProgress(p.Generation,packet)]);
-                if(store.Award!=null) End(p);
+                if(room.IsTerminal) End(p);
             }
             catch(Exception e) when(e is IOException or SocketException) { Remove(p); }
         }
@@ -173,7 +215,6 @@ sealed class BattleServer : IDisposable
         foreach(var p in peers) p.Dispose();
         listener.Stop();
         room.Dispose();
-        inspection.Dispose();
         store.Dispose();
     }
 }

@@ -64,6 +64,16 @@ namespace Horai.Server
         private const uint V1 = 0x01435248u, V2 = 0x02435248u;
         private readonly byte[] header;
         private ushort[]? generations;
+        // 终局由已提交的玩法快照重建，沿用原有检查点格式。失败或未知提交必须重新 Open。
+        private bool finished;
+        internal bool IsTerminal { get { RequireCurrent(); return finished || room.SealedStep == uint.MaxValue; } }
+        internal ushort LastGeneration(int actor)
+        {
+            RequireCurrent();
+            if ((uint)actor >= room.ActorCount) throw new ArgumentOutOfRangeException(nameof(actor));
+            return generations?[actor] ?? 0;
+        }
+
         internal bool HasPending => room.HasPending;
         internal void ResetTimeOrigin()
         {
@@ -136,6 +146,8 @@ namespace Horai.Server
             var rule = factory();
             var bytes = new byte[rule.SnapshotSize];
             rule.Save(bytes);
+            result.finished = rule is ITerminalRule { IsTerminal: true };
+            if (result.finished && initial.HasPending) throw new InvalidOperationException("Terminal initial state with pending commands.");
             result.Persist(AuthoritativeRoom.RestoreCheckpoint(initial.ExportCheckpoint()), new RealtimeFramePublisher(retention), bytes);
             return result;
         }
@@ -183,6 +195,8 @@ namespace Horai.Server
                 if (result.Revision <= 0 || result.Step != result.publisher.LatestSealed ||
                     rule.SnapshotSize != result.state.Length || reader.BaseStream.Position != length) throw new InvalidDataException();
                 rule.Load(result.state);
+                result.finished = rule is ITerminalRule { IsTerminal: true };
+                if (result.finished && result.HasPending) throw new InvalidDataException("Terminal checkpoint with pending commands.");
             }
             return result;
         }
@@ -286,6 +300,11 @@ namespace Horai.Server
         public RoomCommandDecision SubmitForTick(int actor, uint sequence, uint submitStep, uint expireStep, int action, int argument)
         {
             RequireCurrent();
+            if (finished)
+            {
+                var prior = room.QuerySubmission(actor, new RealtimeInputRequest(sequence, submitStep, expireStep, action, argument));
+                return prior.Status == RoomCommandStatus.Unknown ? new RoomCommandDecision(RoomCommandStatus.Invalid) : prior;
+            }
             var before = savedRoom;
             var candidate = AuthoritativeRoom.RestoreCheckpoint(before);
             var result = candidate.SubmitForTick(actor, sequence, submitStep, expireStep, action, argument);
@@ -298,6 +317,7 @@ namespace Horai.Server
         public ConfirmedFrame CommitNext(double serverSealTime)
         {
             RequireCurrent();
+            if (finished) throw new InvalidOperationException("The rule has already ended this match.");
             var candidate = AuthoritativeRoom.RestoreCheckpoint(savedRoom);
             var frames = RealtimeFramePublisher.RestoreCheckpoint(savedFrames);
             var frame = candidate.Seal();
@@ -309,8 +329,10 @@ namespace Horai.Server
             if (candidateState != null) Array.Clear(bytes,0,bytes.Length);
             var prior = state;
             rule.Save(bytes);
+            bool terminal = rule is ITerminalRule { IsTerminal: true };
             frames.Commit(frame, serverSealTime);
             Persist(candidate, frames, bytes);
+            finished = terminal;
             candidateState = prior;
             return frame;
         }

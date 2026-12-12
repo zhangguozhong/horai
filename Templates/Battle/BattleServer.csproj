@@ -7,6 +7,6 @@
     <HoraiIncludeServer>true</HoraiIncludeServer>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Horai" Version="[0.1.0]" />
+    <PackageReference Include="Horai" Version="[0.2.0]" />
   </ItemGroup>
 </Project>

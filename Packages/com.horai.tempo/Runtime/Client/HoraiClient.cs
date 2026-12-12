@@ -263,6 +263,8 @@ namespace Horai
         }
 
         public int PendingCount => pending?.PendingCount ?? 0;
+        /// <summary>原序号的输入跟踪已经结束。根据裁定区分执行、拒绝与过期。
+        /// 普通模式通过此事件通知，只有启用结果日志才提供可确认队列。实际得分读取确认状态。</summary>
         public event Action<RealtimeInputRequest, InputRuling>? InputCompleted
         {
             add { if (pending != null) pending.Completed += value; }

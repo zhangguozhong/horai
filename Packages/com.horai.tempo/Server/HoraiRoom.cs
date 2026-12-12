@@ -3,6 +3,12 @@ using System;
 
 namespace Horai.Server
 {
+    /// <summary>只读观察刚提交的完整快照，切片仅在回调内有效。禁止重入房间或执行外部结算。</summary>
+    public delegate void CommittedStepObserver(uint step, ReadOnlySpan<byte> state, ulong hash);
+
+    /// <summary>同步消费或复制补帧消息。返回 false 停止发送，回调不得重入房间。</summary>
+    public delegate bool RepairSender(ReadOnlySpan<byte> packet);
+
     /// <summary>房间准入策略。超前帧数只用于容差，不按目标帧调度。</summary>
     public sealed class HoraiInputLimits
     {
@@ -73,6 +79,8 @@ namespace Horai.Server
         private readonly (uint Step, ulong Hash)[] samples;
         private bool firstAfterOpen, disposed;
         private TimeSpan pollTime;
+        private CommittedStepObserver? observer;
+        private bool observing;
         private readonly IRoomContinuity? continuity;
         private RoomStage? stage;
         public bool ReadyForAdmission => !disposed && !firstAfterOpen && !NeedsReload &&
@@ -84,6 +92,21 @@ namespace Horai.Server
         public bool IsOverloaded => lifecycle.IsOverloaded;
         public bool NeedsReload => committed.NeedsReload;
         public uint Step => committed.Step;
+
+        /// <summary>已提交的玩法状态达到终局，或单局步号耗尽。终局仍可在保留期内换代和查询。</summary>
+        public bool IsTerminal { get { CheckOpen(); return committed.IsTerminal; } }
+
+        /// <summary>上次成功提交的连接代次。未绑定时为 0，重开后应签发更大的代次，不能回绕。</summary>
+        public ushort LastGeneration(int actor) { CheckOpen(); return committed.LastGeneration(actor); }
+
+        /// <summary>将完整已提交状态复制到调用者缓冲区。与 Step、StateHash 在同一串行轮次读取。</summary>
+        public void CopyCommittedState(Span<byte> destination)
+        {
+            CheckOpen();
+            var state = committed.BorrowSnapshot();
+            if (destination.Length != state.Length) throw new ArgumentException("Expected the exact snapshot size.", nameof(destination));
+            state.CopyTo(destination);
+        }
 
         /// <summary>为新对局创建房间。由宿主提供规则工厂和存储，同一对局接管时使用 Open。</summary>
         public static HoraiRoom Create(string match, HoraiRoomOptions options, IRoomCheckpointStore store,
@@ -154,6 +177,7 @@ namespace Horai.Server
 
         private void CheckOpen()
         {
+            if (observing) throw new InvalidOperationException("A synchronous callback must not reenter the room.");
             if (disposed) throw new ObjectDisposedException(nameof(HoraiRoom));
             if (Phase == RoomPhase.Closed) throw new InvalidOperationException("Room closed.");
         }
@@ -168,7 +192,15 @@ namespace Horai.Server
         {
             var frame = committed.CommitNext(pollTime.TotalSeconds);
             RecordSample(frame.Step);
-            if (frame.Step == uint.MaxValue) lifecycle.EndSteps(pollTime);
+            if (committed.IsTerminal) lifecycle.EndSteps(pollTime);
+            if (observer != null)
+            {
+                observing = true;
+                try { observer(frame.Step, committed.BorrowSnapshot(), committed.StateHash()); }
+                // 此步已落盘，外层循环不能将异常当成未提交而直接重算。
+                catch { committed.Freeze(); throw; }
+                finally { observing = false; }
+            }
             return true;
         }
 
@@ -194,10 +226,20 @@ namespace Horai.Server
         }
 
         /// <summary>由房间调度线程串行调用，传入单调时间和是否有人在线。返回本轮推进步数，可能为零或多步。</summary>
-        public int Poll(TimeSpan now, bool occupied)
+        public int Poll(TimeSpan now, bool occupied) => Poll(now, occupied, null);
+
+        /// <summary>需要逐步取证时指定同步观察者。每个成功提交只回调一次，观察者抛错后须重开房间。</summary>
+        public int Poll(TimeSpan now, bool occupied, CommittedStepObserver? onCommitted)
         {
             CheckOpen();
-            uint latest = committed.Step;
+            observer = onCommitted;
+            try { return PollCore(now, occupied); }
+            finally { observer = null; }
+        }
+
+        private int PollCore(TimeSpan now, bool occupied)
+        {
+            bool terminal = committed.IsTerminal;
             if (now < pollTime) throw new ArgumentOutOfRangeException(nameof(now));
             pollTime = now;
             if (firstAfterOpen && stage?.Phase == RoomPhase.Retained && !committed.HasPending)
@@ -212,7 +254,7 @@ namespace Horai.Server
                 lifecycle.ResumeIdle(now, age < TimeSpan.Zero ? TimeSpan.Zero : age);
             }
             if (firstAfterOpen && stage?.Phase == RoomPhase.Closing) lifecycle.ResumeClosing(now);
-            else if (latest == uint.MaxValue && Phase != RoomPhase.Closing) lifecycle.EndSteps(now);
+            else if (terminal && Phase != RoomPhase.Closing) lifecycle.EndSteps(now);
             else if (firstAfterOpen && !occupied && Phase == RoomPhase.Waiting) lifecycle.ResumeVacant(now);
             firstAfterOpen = false;
             int count = lifecycle.Poll(now, occupied);
@@ -254,7 +296,7 @@ namespace Horai.Server
             CheckActive();
             if ((uint)actor >= inputs.Length || inputs[actor] is not RealtimeInputConnection input) return false;
             bool running = Phase == RoomPhase.Running;
-            bool terminal = Step == uint.MaxValue;
+            bool terminal = committed.IsTerminal;
             return input.TryWriteRoomReply(request, reliable, reply, out written,
                 running && !IsOverloaded && !terminal, running && IsOverloaded, terminal);
         }
@@ -271,6 +313,29 @@ namespace Horai.Server
         {
             CheckOpen();
             return committed.WriteRepair(step, generation, packet);
+        }
+
+        /// <summary>
+        /// 处理已校验连接、信道与消息类型的 Repair 载荷。遇到第一个缺失步时发送不可用通知并停止。
+        /// scratch 至少为 PacketLimit，避免把缓冲不足误判为历史缺失。发送失败或参数无效时返回 false。
+        /// </summary>
+        public bool TrySendRepairs(ReadOnlySpan<byte> payload, ushort generation, Span<byte> scratch, RepairSender send)
+        {
+            CheckActive();
+            if (send == null || generation == 0 || scratch.Length < RealtimeFrameWire.PacketLimit ||
+                !RealtimeFrameWire.TryReadRepairRange(payload, out uint first, out uint last)) return false;
+            // 末步可为 uint.MaxValue，游标加一时不能绕回零。
+            for (ulong step = first; step <= last; step++)
+            {
+                int size = committed.WriteRepair((uint)step, generation, scratch);
+                bool missing = size == 0;
+                if (missing) size = RealtimeFrameWire.WriteRepair(scratch, generation, (uint)step, true);
+                observing = true;
+                try { if (!send(scratch.Slice(0, size))) return false; }
+                finally { observing = false; }
+                if (missing) break;
+            }
+            return true;
         }
 
         /// <summary>发送最新提交进度。即使最后一帧丢失且没有后续帧，客户端也能据此发现缺口。</summary>
@@ -307,12 +372,16 @@ namespace Horai.Server
 
         public ulong StateHash() { CheckOpen(); return committed.StateHash(); }
 
-        public void Freeze() => committed.Freeze();
+        public void Freeze()
+        {
+            if (observing) throw new InvalidOperationException("Cannot freeze inside a synchronous callback.");
+            committed.Freeze();
+        }
 
         public void Dispose()
         {
-            disposed = true;
             Freeze();
+            disposed = true;
         }
     }
 }

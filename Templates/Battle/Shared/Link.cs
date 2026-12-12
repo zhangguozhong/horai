@@ -3,7 +3,7 @@ using System.IO;
 using System.Net.Sockets;
 
 // 适配器交付完整消息。TCP 用长度恢复边界，Realtime 仍表示 Horai 的实时通道语义。
-public enum Kind : byte { Join, Welcome, Reliable, Realtime, Snapshot, Fetch, Digest, End }
+public enum Kind : byte { Join, Welcome, Reliable, Realtime, Snapshot, Fetch, Digest, End, SnapshotHeader, SnapshotChunk }
 // 按完整消息收发。Read 返回 false 表示暂时没有完整消息，连接断开由异常通知上层。
 public interface IBattleLink : IDisposable
 {

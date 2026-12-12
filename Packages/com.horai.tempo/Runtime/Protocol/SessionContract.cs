@@ -3,9 +3,8 @@ using System.Globalization;
 
 namespace Horai
 {
-    /// <summary>Exact compatibility requirement exchanged before admitting a peer.
-    /// Identifiers and digests are case-sensitive ASCII tokens of 1–128 characters.
-    /// Features are required bits and must match exactly.</summary>
+    /// <summary>入局前双方交换并逐项精确匹配的契约。标识和摘要区分大小写，限 1–128 个 ASCII 字符。
+    /// 功能位必须完全一致。解析成功后仍要比较本地契约，并独立核验项目身份。</summary>
     public sealed class SessionContract
     {
         private const int MaxTokenLength = 128;

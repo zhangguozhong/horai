@@ -53,13 +53,20 @@ public sealed class BattleEntry : MonoBehaviour
 }
 ```
 
-将按钮的 OnClick 绑定到 AddPoint。先用编号 0 构建并启动一个桌面 Player，再在编辑器中用编号 1 运行。两端从 `player.State.Score` 读取确认分数。三次有效操作后，通过 `player.Finished` 和 `player.FinalScore` 读取终局。调用 Reconnect 后继续 Tick 以便自动重连。
+将按钮的 OnClick 绑定到 AddPoint。先用编号 0 构建并启动一个桌面 Player，再在编辑器中用编号 1 运行。两端从 `player.State.Score` 读取确认分数。三次有效操作后，通过 `player.Finished` 和 `player.FinalScore` 读取终局。调用 Reconnect 后继续 Tick 以便自动重连。服务端在终局后保留一分钟，期间仍可查询结果，随后退出。
 
 ## 3. 接入自己的项目
 
-- **共用规则**　修改 `Shared/GameRule.cs` 的命令、Step、Save 和 Load。确保客户端和服务端使用同一份规则、配置和快照格式。发布时把 Unity Git URL 中的 main 换成与服务端构建一致的提交号。
+- **共用规则**　修改 `Shared/GameRule.cs` 的命令、Step、Save、Load 和 IsTerminal。终局条件只能读取可恢复的规则字段。确保客户端和服务端使用同一份规则、配置和快照格式。发布时把 Unity Git URL 中的 main 换成与服务端构建一致的提交号。
 - **游戏网络**　实现 `IBattleLink`，向 Player 传入连接工厂，并在服务端替换 TcpLink。保留消息边界及可靠、实时通道语义。正式环境使用异步收发并在驱动线程处理消息。
 - **业务服务**　在 `Server/Business.cs` 对接身份、存储和结算，在 `Server/BattleServer.cs` 绑定实际实现。模板使用公开的本机开发凭据和单机存储，只能本地运行。部署前接入可信鉴权、受保护传输及幂等账本。
+
+### 模板演示的范围
+
+- 本机服务只管理一间房。第一名玩家通过认证就能开局。需要双方准备后开局时，在宿主维护准备状态并控制首次推进。
+- 入局及换代握手先发 Welcome 和整份 Snapshot。会话后续主动请求恢复时，带请求号的 Fetch 才会收到 SnapshotHeader 和 SnapshotChunk。切勿把模板外层的 Kind 当成框架包头。
+- 示例规则在第三次有效加分后停止。同一步内多条命令按顺序处理，达到上限后的加分被忽略。双方确认到 FinalStep，再核对分数和哈希。
+- 模板直接在 Tick 中调用同步 TCP。换成已有网络时要把收发改成有界队列，并保留断线与发送失败通知。文件存储适合单机重启。多节点项目要在写事务内校验任期和修订号，使用原局号幂等结算。
 
 ## 4. 排查连接问题
 

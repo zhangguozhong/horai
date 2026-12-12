@@ -3,8 +3,9 @@ using System.Buffers.Binary;
 using Horai;
 
 // 两端编译同一份代码。用“加分”展示顺序、去重和恢复，不依赖 Unity 回调。
-public sealed class GameRule : IFixedStepRule
+public sealed class GameRule : IFixedStepRule, ITerminalRule
 {
+    public bool IsTerminal => Count >= 3;
     public const int Size = 8;
     public int SnapshotSize => Size;
     public int Count { get; private set; }
