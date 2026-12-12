@@ -37,6 +37,7 @@ namespace Horai
         }
 
         // 根据连续可用帧数和计算预算选择播放模式；即使队列里存有更晚的帧，中间的缺口仍会阻塞确认推进。
+        /// <summary>只统计从下一步起连续可用的帧。例如缺少第 11 帧时，已收到的第 12 帧不能用于推进第 11 帧。</summary>
         public JitterBufferMode SelectMode(int contiguousSteps, bool computeBudgetExceeded)
         {
             if (contiguousSteps < 0)
@@ -52,6 +53,7 @@ namespace Horai
             return contiguousSteps <= TargetSteps + 3 ? JitterBufferMode.GentleCatchUp : JitterBufferMode.FastCatchUp;
         }
 
+        /// <summary>调整播放节奏。每一步模拟对应的游戏时间仍由固定步长决定。</summary>
         public static double PlaybackScale(JitterBufferMode mode) => mode switch
         {
             JitterBufferMode.Underflow => 0,

@@ -165,6 +165,7 @@ namespace Horai
             }
         }
 
+        /// <summary>预览下一可用序号。提交是否已接管以 TrySubmit 返回值为准，重试沿用原序号。</summary>
         public bool TryNextSequence(out uint sequence)
         {
             sequence = 0;
@@ -322,6 +323,7 @@ namespace Horai
             }
         }
 
+        // 先完成本地跟踪与日志处理，再通知业务。若结果仍需查询，业务必须保留原请求身份继续核对。
         private void Finish(int index, InputRuling ruling)
         {
             ref Entry entry = ref entries[index];
@@ -355,6 +357,7 @@ namespace Horai
             Defer(() => { VisibleResults++; PublishResult(original,ruling,saved); });
         }
 
+        // 同步模式可立即发布，后台模式需等对应版本写入成功。回调表示跟踪结束，不保证奖励入账。
         private void PublishResult(RealtimeInputRequest original, InputRuling ruling, Entry saved)
         {
             if (recent != null)

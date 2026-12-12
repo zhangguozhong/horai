@@ -50,6 +50,7 @@ namespace Horai.Server
             retainedSince = now - (age > retention ? retention : age);
         }
 
+        // 已保存关闭意图的房间只需继续收尾，恢复后不能重新开放输入。
         internal void ResumeClosing(TimeSpan now)
         {
             Phase = RoomPhase.Closing;
@@ -105,6 +106,7 @@ namespace Horai.Server
         }
 
         // 按整数累计不足一步的时间。邮箱忙或推进失败时，下次继续偿还，绝不跳帧。
+        /// <summary>将两次轮询的时间差换算为应推进的步数。单轮追帧设有上限，剩余工作留给后续轮询。</summary>
         public int Poll(TimeSpan now, bool occupied)
         {
             if (now < last) throw new ArgumentOutOfRangeException(nameof(now));

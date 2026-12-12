@@ -260,6 +260,7 @@ namespace Horai.Server
             }
         }
 
+        /// <summary>结束整组恢复并清空超时和失败计数。同一次恢复的分块重试应沿用原预算。</summary>
         public void ResetRecoveryGroup()
         {
             lock (gate)
@@ -326,6 +327,7 @@ namespace Horai.Server
         }
 
         private readonly SnapshotSendBudget.Counter chunkOwner = new SnapshotSendBudget.Counter();
+        /// <summary>异步发送时保留租约，直到传输层不再读取这块内存再释放，包括取消和异常路径。</summary>
         public SnapshotChunkLease LeaseChunk(uint id, int index, double now)
         {
             lock (gate)
@@ -373,6 +375,7 @@ namespace Horai.Server
             }
         }
 
+        /// <summary>按传输标识确认本轮发送完成。旧传输迟到的完成通知不能释放新传输的快照。</summary>
         public bool Complete(uint id)
         {
             lock (gate)

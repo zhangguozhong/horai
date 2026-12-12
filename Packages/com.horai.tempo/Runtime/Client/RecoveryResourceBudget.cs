@@ -66,6 +66,7 @@ namespace Horai
             lock (gate) return jitter.NextDouble() * BackoffJitterSeconds;
         }
 
+        // 先取得恢复名额再分配缓冲。排队时保留同一张票，防止每次轮询都回到队尾。
         internal bool TryEnter(long size, long payload, ref LinkedListNode<byte>? ticket)
         {
             lock (gate)
@@ -134,6 +135,7 @@ namespace Horai
         }
 
         // 仅在未完成的校验与会话分离时注册。不捕获会话，关闭后无需再次 Update。
+        // 会话放弃下载时后台校验仍可能持有数组。等读取结束再归还额度，避免其他会话提前占用这部分预算。
         internal void ReleaseAfter(Task<uint> reader, int size)
         {
             _ = reader.ContinueWith(_ => Release(size, true), CancellationToken.None,

@@ -109,6 +109,7 @@ namespace Horai
         public long RecoveryActiveBytes => recovery?.ActiveBytes ?? 0;
         public long RecoveryPendingVerificationBytes => recovery?.PendingVerificationBytes ?? 0;
 
+        /// <summary>释放闲置的恢复缓存。正在下载或仍由后台校验读取的数组单独计量。</summary>
         public void TrimRecoveryCache()
         {
             recovery?.Trim();

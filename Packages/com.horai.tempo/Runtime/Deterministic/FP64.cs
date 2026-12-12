@@ -3,6 +3,7 @@ using System;
 namespace Horai
 {
     // Signed Q31.32. Multiply/divide truncate toward zero; overflow throws.
+    /// <summary>有符号 Q31.32 定点数。乘除法向零截断，溢出抛出异常。快照中保存原始整数，避免浮点转换。</summary>
     [EnforceDeterminism]
     public readonly struct FP64 : IEquatable<FP64>, IComparable<FP64>
     {
@@ -11,8 +12,10 @@ namespace Horai
 
         private FP64(long raw) => Raw = raw;
 
+        /// <summary>从已经按 Scale 缩放的原始值恢复。普通整数应使用 FromInt，避免丢失缩放因子。</summary>
         public static FP64 FromRaw(long raw) => new FP64(raw);
         public static FP64 FromInt(int value) => new FP64((long)value << 32);
+        /// <summary>用整数比构造小数。例如每秒 20 步时可用 FromRatio(1, 20) 表示步长。</summary>
         public static FP64 FromRatio(int numerator, int denominator) => FromInt(numerator) / FromInt(denominator);
 
         public static FP64 operator +(FP64 a, FP64 b) => new FP64(checked(a.Raw + b.Raw));
@@ -21,6 +24,7 @@ namespace Horai
 
         public static FP64 operator *(FP64 a, FP64 b)
         {
+            // 先对绝对值做宽乘法。乘积包含两份小数位，右移 32 位恢复到一份，最后再附上符号。
             MultiplyWide(Magnitude(a.Raw), Magnitude(b.Raw), out ulong high, out ulong low);
             if (high >= 1UL << 32)
                 throw new OverflowException();
@@ -34,6 +38,7 @@ namespace Horai
                 throw new DivideByZeroException();
 
             // Divide the 96-bit unsigned numerator (raw << 32) by the raw divisor.
+            // 除法需在被除数后补 32 个零位保留精度。分段计算避免直接左移造成高位丢失。
             ulong numerator = Magnitude(a.Raw);
             ulong remainder = numerator >> 32;
             if (remainder >= divisor)

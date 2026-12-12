@@ -9,6 +9,7 @@ namespace Horai
         public readonly uint Step, Entity;
         public readonly ushort Kind, Ordinal;
 
+        /// <summary>同一逻辑帧内，用实体、事件类型和稳定顺序区分多次效果。预测与确认必须生成同一个键。</summary>
         public EventKey(uint step, uint entity, ushort kind, ushort ordinal)
         {
             Step = step;
@@ -61,6 +62,7 @@ namespace Horai
             eventSlots = new Dictionary<EventKey, int>(eventCapacity);
         }
 
+        /// <summary>提交新的显示状态。瞬移或切换快照时传入 snap，同步重置插值起点，避免穿过中间位置。</summary>
         public void SetView(in TView view, bool snap = false)
         {
             previous = snap || !hasView ? view : current;
@@ -81,6 +83,7 @@ namespace Horai
         public void Confirm(EventKey key) => Record(key, confirmed: true);
 
         // 回滚可能使先前预测出的表现事件消失。先标记受影响的事件，让重演中再次出现的同一事件保留原表现。
+        /// <summary>从首个可能变化的步开始标记未确认事件。重演时再次出现的事件沿用原键。</summary>
         public void BeginReplay(uint firstInvalidStep)
         {
             for (int i = 0; i < scanEnd; i++)
@@ -92,6 +95,7 @@ namespace Horai
         }
 
         // 重演结束后撤销仍缺失的事件。比如一次预测扣杀被权威输入否决，就要撤掉它对应的表现。
+        /// <summary>撤销重演后仍未出现的预测效果。已经确认的事件不会因本轮重演消失。</summary>
         public void EndReplay()
         {
             for (int i = 0; i < scanEnd; i++)
@@ -105,6 +109,7 @@ namespace Horai
             }
         }
 
+        /// <summary>确认不会再补播这些帧后释放事件槽位。过早退役会使迟到的有效效果也被忽略。</summary>
         public void RetireThrough(uint step)
         {
             retiredThrough = Math.Max(retiredThrough, step);

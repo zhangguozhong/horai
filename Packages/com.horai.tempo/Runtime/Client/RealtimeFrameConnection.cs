@@ -49,6 +49,7 @@ namespace Horai
         }
 
         // 重连鉴权成功后再更换连接代次与发送函数。旧包即使晚到，也不能推进新连接的确认帧。
+        /// <summary>切换到更高的已认证代次，同时替换发送回调。旧连接上的传输序号不能延续为新通道的基线。</summary>
         public bool RebindGeneration(ushort nextGeneration, Func<ArraySegment<byte>, bool, bool> nextSend)
         {
             if (nextGeneration <= generation || nextSend == null)
@@ -97,6 +98,7 @@ namespace Horai
             Driver.Update(now, elapsed, JitterP95Seconds, computeBudgetExceeded);
 
         // 入口负责区分连接代次、通道和消息类型。实时帧、补帧和服务端进度有不同用途，进度通知不能当作一帧命令执行。
+        /// <summary>检查代次、逻辑包头和真实通道。恢复期间帧与进度需送到恢复流程，不能提前驱动旧世界。</summary>
         public bool Receive(ArraySegment<byte> packet, bool reliable, double now = double.NaN)
         {
             ReadOnlySpan<byte> bytes = packet.AsSpan();
@@ -155,6 +157,7 @@ namespace Horai
                 recovery.Buffer(step, commands, now);
         }
 
+        // 安装快照后重新建立实时包基线。逻辑步号仍由确认世界检查，迟到帧不能覆盖已安装状态。
         private void ResetTransportSequence()
         {
             sequence.ResetBaseline();

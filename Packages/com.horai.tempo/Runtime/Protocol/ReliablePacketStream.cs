@@ -42,6 +42,7 @@ namespace Horai
         }
 
         // 流的一次读取可能只有半条消息。循环读满目标区域，只有允许结束的位置才接受无数据的 EOF。
+        // 循环读满当前段，避免把一次短读取误当作消息边界。完整消息之间的断开与读到半包时断开分别处理。
         private static async Task<bool> Fill(Stream stream, Memory<byte> buffer, bool allowEof,
             CancellationToken cancellationToken)
         {

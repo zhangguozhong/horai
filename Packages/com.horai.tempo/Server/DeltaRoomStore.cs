@@ -74,6 +74,7 @@ namespace Horai.Server
         }
 
         // 不依赖哈希碰撞来判定相等。先跳过大块，再逐级缩小到单字节。
+        // 相邻镜像末尾可能有大段相同数据。只保存变化的前段，重建时从上一版复制公共尾部。
         private static int CommonTail(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
         {
             int n=0;
@@ -139,6 +140,7 @@ namespace Horai.Server
             if (reader.ReadInt64()!=expected) throw new InvalidDataException("Missing journal revision");
         }
 
+        // 按每次重建出的完整镜像累计预算。即使日志增量很小，长链重放仍会反复分配和复制。
         private void Charge(int length)
         {
             if (length > (budget?.MaxBytes ?? long.MaxValue) - LastReplayBytes)
@@ -160,6 +162,7 @@ namespace Horai.Server
             }
         }
 
+        // 从完整检查点开始逐版恢复，每一步都要验证房间身份和版本，避免把断链后的镜像交给房间。
         private byte[] Rebuild(string match)
         {
             reload = true;

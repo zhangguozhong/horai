@@ -7,6 +7,7 @@ namespace Horai
         public readonly uint Id, Step, Crc;
         public readonly int Length, ChunkCount;
 
+        /// <summary>描述一次快照传输。总长度按字节计算，块数用于推导每块边界，重试时更换传输编号。</summary>
         public SnapshotTransfer(uint id, uint step, uint crc, int length, int chunkCount)
         {
             Id = id;
@@ -22,6 +23,7 @@ namespace Horai
         private static readonly uint[] CrcTable = BuildCrcTable();
 
         // Reflected IEEE CRC-32. Each successive table advances the byte by another eight bits.
+        // 一次准备好连续四个字节位置的查表结果，校验时直接复用，避免为每个分块重新生成表。
         private static uint[] BuildCrcTable()
         {
             var table = new uint[4 * 256];

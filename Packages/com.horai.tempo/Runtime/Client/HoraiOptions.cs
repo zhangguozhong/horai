@@ -15,6 +15,7 @@ namespace Horai
         public double RecoveryTimeoutSeconds { get; }
         public RecoveryResourceBudget? RecoveryBudget { get; }
 
+        /// <summary>步长以秒为单位。例如每秒 20 步传入 0.05。接收窗口限制缓存，预测步数限制超前量，每次更新步数限制追赶成本。</summary>
         public HoraiOptions(double stepSeconds, int commandsPerFrame = 8, int receiveWindow = 64,
             int predictionSteps = 4, int stepsPerUpdate = 5, int recoveryAttempts = 3, double recoveryTimeoutSeconds = 10,
             RecoveryResourceBudget? recoveryBudget = null)
@@ -51,6 +52,7 @@ namespace Horai
             new HoraiCapacityEstimate(this, snapshotBytes, chunkCount, authorityStateBytes, predictionStateBytes);
 
         // 必须在创建驱动、读取首帧之前核对服务端声明。换代后仍检查同一份契约。
+        /// <summary>创建已核对契约的会话。确认规则和预测规则必须是独立实例，避免预测直接修改确认态。</summary>
         public HoraiSession<TRule> OpenChecked<TRule>(SessionContract local, SessionContract remote,
             ushort generation, Func<ArraySegment<byte>, bool, bool> send, TRule authority,
             TRule? prediction = null, bool backgroundVerification = true) where TRule : class, IFixedStepRule

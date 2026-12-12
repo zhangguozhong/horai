@@ -23,6 +23,7 @@ namespace Horai
             InputStreamDigest = inputStream;
         }
 
+        // 从构建到输入流依次核对，先排除回放材料本身不同，再判断是否发生规则分歧。
         internal string FirstMismatch(ReplayIdentity other)
         {
             if (string.IsNullOrEmpty(BuildDigest) || BuildDigest != other.BuildDigest) return nameof(BuildDigest);
@@ -67,6 +68,7 @@ namespace Horai
     {
         // The rules are initialized from the same canonical starting state before replay.
         // 先比对构建、规则、配置、初始快照和输入流的身份，再逐步重放。身份不同与同一输入算出不同状态需要分别排查。
+        /// <summary>在相同起点逐步复算。若现场异常没有重现，仍应保留当时的输入和快照继续排查。</summary>
         public static ReplayReport Compare(ReplayIdentity expectedIdentity, ReplayIdentity actualIdentity,
             IFixedStepRule expected, IFixedStepRule actual, uint checkpoint, ReadOnlySpan<ConfirmedFrame> frames,
             bool liveDigestMismatch = false)

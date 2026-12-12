@@ -19,6 +19,7 @@ namespace Horai
         NeedsQuery = 9 // Local prediction retirement only. Never accepted on the wire.
     }
 
+    /// <summary>对单条玩家输入的权威答复。进入执行帧只说明规则已处理，是否命中或得分要读玩法结果。</summary>
     public readonly struct InputRuling
     {
         public readonly int Actor;
@@ -40,6 +41,7 @@ namespace Horai
     }
 
     // Sender identity is supplied by the authenticated room connection.
+    /// <summary>保留一次提交的完整原文。重试沿用原序号、提交步、失效步、动作及参数，不能改成当前帧重新发送。</summary>
     public readonly struct RealtimeInputRequest
     {
         public readonly uint Sequence;
@@ -73,9 +75,11 @@ namespace Horai
         public static int WriteSubmit(Span<byte> packet, ushort generation, RealtimeInputRequest request) =>
             WriteRequest(packet, generation, Submit, request);
 
+        /// <summary>携带原始请求只读查询，便于服务端发现同号不同内容，不会重新排队。</summary>
         public static int WriteVerifiedQuery(Span<byte> packet, ushort generation, RealtimeInputRequest request) =>
             WriteRequest(packet, generation, Query, request);
 
+        /// <summary>重启后请求可核对的历史证据。仅在双方协商恢复证据能力后使用。</summary>
         public static int WriteRecoveryQuery(Span<byte> packet, ushort generation, RealtimeInputRequest request) =>
             WriteRequest(packet, generation, RecoveryQuery, request);
 
@@ -147,6 +151,7 @@ namespace Horai
         }
 
         // 复用裁定头部的玩家号，将完整请求附在裁定之后，共享同一个序号。
+        /// <summary>回传裁定及原请求字段，恢复端可核对载荷后再结束等待。回复缓冲区要按恢复包大小预留。</summary>
         public static int WriteRecoveryRuling(Span<byte> packet, ushort generation, InputRuling ruling, RealtimeInputRequest original)
         {
             if (ruling.Sequence != original.Sequence || !IsValid(ruling))

@@ -39,6 +39,7 @@ namespace Horai
     {
         public void Invoke(T value) => Dispatch(value);
 
+        // 返回正常执行完毕的回调数量，监听器抛出异常或中途停止派发都会影响这个值。
         public int Dispatch(T value)
         {
             int success = 0;

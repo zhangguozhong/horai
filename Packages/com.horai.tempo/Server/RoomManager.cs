@@ -18,6 +18,7 @@ namespace Horai.Server
             Capacity = capacity;
         }
 
+        /// <summary>相同对局复用已创建的房间。达到容量上限时仍可取回已有房间，新对局需要由宿主另行调度。</summary>
         public T GetOrCreate(TKey key, Func<T> create)
         {
             if (disposed) throw new ObjectDisposedException(nameof(RoomManager<TKey, T>));

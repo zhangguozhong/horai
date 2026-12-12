@@ -29,6 +29,7 @@ namespace Horai
         }
 
         // 首次提交时保存原命令和序号。重试要沿用两者，服务端才能辨认这是同一次操作。
+        /// <summary>序号为零、请求仍在跟踪、命令长度无效或容量已满时返回 false。</summary>
         public bool TryTrack(uint sequence, ReadOnlySpan<byte> command, double now)
         {
             if (sequence == 0 || command.Length == 0 || command.Length > PacketHeader.MaxPayloadBytes ||
@@ -80,6 +81,7 @@ namespace Horai
             coveredCursor = (coveredCursor + 1) % coveredAwaitingReceipt.Length;
         }
 
+        /// <summary>处理权威视图先到、私人回执后到的情况。已被视图覆盖的操作不应重新生成预测对象。</summary>
         public bool TryConsumeCoveredReceipt(uint sequence)
         {
             int index = sequence == 0 ? -1 : Array.IndexOf(coveredAwaitingReceipt, sequence);
@@ -91,6 +93,7 @@ namespace Horai
 
         // In reusable-storage mode the returned bytes are borrowed until Settle or MarkCovered.
         // 调用方用同一单调时钟检查重试期限；复用存储时，结清请求后不能再引用返回的命令内存。
+        /// <summary>到期后返回原始字节供可靠补发。重试次数耗尽时请求恢复，不能直接认定操作失败。</summary>
         public RetryDecision Poll(uint sequence, double now, out ReadOnlyMemory<byte> command)
         {
             command = default;

@@ -85,11 +85,13 @@ namespace Horai.Server
         public bool NeedsReload => committed.NeedsReload;
         public uint Step => committed.Step;
 
+        /// <summary>为新对局创建房间。由宿主提供规则工厂和存储，同一对局接管时使用 Open。</summary>
         public static HoraiRoom Create(string match, HoraiRoomOptions options, IRoomCheckpointStore store,
             Func<IFixedStepRule> factory, IRoomLease? lease = null, Func<bool>? needsDrain = null,
             Func<bool>? tryClose = null) =>
             new HoraiRoom(match, options, store, factory, lease, needsDrain, tryClose, false);
 
+        /// <summary>从持久化记录恢复房间。首次接纳连接前先用真实在线情况调用 Poll，让生命周期恢复到当前阶段。</summary>
         public static HoraiRoom Open(string match, HoraiRoomOptions options, IRoomCheckpointStore store,
             Func<IFixedStepRule> factory, IRoomLease? lease = null, Func<bool>? needsDrain = null,
             Func<bool>? tryClose = null) =>
@@ -144,6 +146,7 @@ namespace Horai.Server
             lifecycle = new RoomLifecycle(options.Contract.TickRate, options.Idle, options.Retention,
                 Advance, () => committed.HasPending || (needsDrain?.Invoke() ?? false), () =>
                 {
+                    // 先记录关房意图。若外部结算完成后进程退出，接管方可能再次调用关闭回调，业务侧要按对局去重。
                     SaveStage(RoomPhase.Closing);
                     return tryClose?.Invoke() ?? true;
                 });
@@ -190,6 +193,7 @@ namespace Horai.Server
             return false;
         }
 
+        /// <summary>由房间调度线程串行调用，传入单调时间和是否有人在线。返回本轮推进步数，可能为零或多步。</summary>
         public int Poll(TimeSpan now, bool occupied)
         {
             CheckOpen();
@@ -231,6 +235,7 @@ namespace Horai.Server
             }
         }
 
+        /// <summary>宿主先完成身份验证，再将玩家席位、连接代次和协商契约绑定。不能直接信任客户端自报的席位。</summary>
         public bool Bind(int actor, ushort generation, SessionContract peer)
         {
             CheckActive();
@@ -242,6 +247,7 @@ namespace Horai.Server
             return true;
         }
 
+        /// <summary>处理绑定玩家的输入或查询。将有效回复单独发给请求方，其他玩家通过确认帧获取执行顺序。</summary>
         public bool TryWriteReply(int actor, ReadOnlySpan<byte> request, bool reliable, Span<byte> reply, out int written)
         {
             written = 0;
@@ -253,18 +259,21 @@ namespace Horai.Server
                 running && !IsOverloaded && !terminal, running && IsOverloaded, terminal);
         }
 
+        /// <summary>为目标连接编码已提交的帧。同一帧发给不同玩家时，包头使用各自的连接代次和传输序号。</summary>
         public int WriteFrame(uint step, ushort generation, ushort sequence, Span<byte> packet)
         {
             CheckOpen();
             return committed.WriteFrame(step, generation, sequence, packet);
         }
 
+        /// <summary>从留存历史编码可靠补帧。返回零时没有可发送的包，宿主需检查缓冲容量及请求帧是否仍在窗口内。</summary>
         public int WriteRepair(uint step, ushort generation, Span<byte> packet)
         {
             CheckOpen();
             return committed.WriteRepair(step, generation, packet);
         }
 
+        /// <summary>发送最新提交进度。即使最后一帧丢失且没有后续帧，客户端也能据此发现缺口。</summary>
         public int WriteProgress(ushort generation, Span<byte> packet)
         {
             CheckOpen();

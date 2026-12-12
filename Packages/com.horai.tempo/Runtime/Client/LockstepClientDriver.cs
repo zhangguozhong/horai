@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 namespace Horai
 {
     // Called by the room's owning thread. Packet handlers enqueue; Update owns simulation time.
+    /// <summary>驱动两条时间线。确认态只执行连续权威帧，预测态可提前展示本地操作，发现差异时从确认态重演。</summary>
     public sealed class LockstepClientDriver<TRule> where TRule : class, IFixedStepRule
     {
         private const double RepairInterval = 0.1;
@@ -214,6 +215,7 @@ namespace Horai
         }
 
         // Seal timestamps use server monotonic time. ClockSyncFilter maps them to client time.
+        /// <summary>记录服务器最新封定位置及时间，让缺失的末帧也能被发现。进度消息不包含该帧命令。</summary>
         public void ObserveProgress(uint latestSealed, double serverSealTime)
         {
             if (latestSealed <= sealedThrough || !Finite(serverSealTime))
@@ -281,6 +283,7 @@ namespace Horai
         }
 
         // 用玩家和请求序号找到本地预测，再按权威裁定修正。重复回执要识别为同一输入，避免再播一次技能。
+        /// <summary>用玩家和原序号关联裁定。服务器指定的执行步可能与预测步不同，必要时移除或重新安排预测。</summary>
         public bool ApplyInputRuling(InputRuling ruling)
         {
             using var advance = new AdvanceScope(this);
@@ -361,6 +364,7 @@ namespace Horai
         // Call only with authenticated coverage for a state we have actually applied. Frame IDs from
         // sparse authority coverage must never be converted into a continuous sequence watermark.
         // 权威视图可能只覆盖部分请求。连续水位和零散覆盖区间分开处理，不能因为看到了较大的序号就提前清掉中间的输入。
+        /// <summary>只传入已安装权威状态明确覆盖的序号。例如连续覆盖到 2 且额外覆盖 4，序号 3 仍需核对。</summary>
         public bool ApplyInputCoverage(uint authoritativeStep, int actor, uint coveredThrough,
             ReadOnlySpan<InputCoverageRange> ranges)
         {
@@ -550,6 +554,7 @@ namespace Horai
         internal bool AdvanceRecoveryFrame(ConfirmedFrame frame) =>
             AdvanceRecoveryFrame(frame.Step, frame.Commands);
 
+        // 恢复期间每次只接受紧接确认态的下一步。处理完先同步预测世界，再通知观察者，避免旧预测混入追帧。
         internal bool AdvanceRecoveryFrame(uint step, ReadOnlySpan<OrderedCommand> commands)
         {
             using var advance = new AdvanceScope(this);
@@ -584,6 +589,7 @@ namespace Horai
             return !cancelled;
         }
 
+        // 只有已知进度能证明缺口且超过在途宽限时才请求补发。刚发出的包可能仍在路上。
         private void RepairIfDue(double now, double margin)
         {
             ulong tail = (ulong)ConfirmedStep + (uint)BufferedSteps;
@@ -632,6 +638,7 @@ namespace Horai
         }
 
         // 从确认状态重建预测世界，重新应用各帧有效输入；重演边界通知表现层处理先前已播放的事件。
+        // 先回到可信的确认态，再重放仍然有效的预测。表现层可在重演前后比对事件键，撤销没有再次出现的效果。
         private void ReplayPrediction(uint through, uint firstInvalid, bool reset = false)
         {
             if (reset || firstInvalid != 0)
@@ -665,6 +672,7 @@ namespace Horai
 
         internal PendingInputManager? PendingInputs { get; set; }
 
+        // 以确认帧中的实际命令为准。即使排队回执缺失，也要核对原输入，避免已执行的动作在预测中再出现一次。
         private void ReconcileAppliedFrame(uint step, ReadOnlySpan<OrderedCommand> commands)
         {
             foreach (var command in commands)
@@ -771,6 +779,7 @@ namespace Horai
             RemoveInput(index);
         }
 
+        // 保留近期裁定以识别重复和迟到回执。有限历史不能当作永久业务账本。
         private void RememberRuling(InputRuling ruling)
         {
             settledInputs[settledCursor] = ruling;

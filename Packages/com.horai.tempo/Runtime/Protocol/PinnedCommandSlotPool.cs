@@ -60,18 +60,21 @@ namespace Horai
             return false;
         }
 
+        /// <summary>让另一个消费者共享同一条命令。成功增加引用后，每个持有者都要单独归还一次。</summary>
         public void Retain(Handle handle)
         {
             int slot = Validate(handle);
             references[slot] = checked(references[slot] + 1);
         }
 
+        /// <summary>读取仍在租用的槽位。不要在释放句柄后继续使用这个视图。</summary>
         public ReadOnlySpan<byte> Read(Handle handle)
         {
             int slot = Validate(handle);
             return bytes.AsSpan(slot * slotSize, sizes[slot]);
         }
 
+        /// <summary>归还一次引用。最后一份引用归还后，槽位可被下一条命令覆盖。</summary>
         public void Release(Handle handle) => references[Validate(handle)]--;
 
         private int Validate(Handle handle)

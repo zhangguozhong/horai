@@ -61,6 +61,7 @@ namespace Horai
         public SessionContract Bind(HoraiOptions options, int snapshotBytes) =>
             Bind(options, snapshotBytes, VerificationInterval);
 
+        /// <summary>将运行参数和规则快照布局绑定到握手契约。实例化会话前双方应交换各自的编码并核对。</summary>
         public SessionContract Bind(HoraiOptions options, int snapshotBytes, int verificationInterval)
         {
             if (options == null || Math.Abs(options.StepSeconds * TickRate - 1) > 1e-6)
@@ -70,8 +71,10 @@ namespace Horai
 
         public string Encode() => _wire;
 
+        /// <summary>比较完整的协商结果。仅规则名称相同不足以保证容量、校验周期和可选协议能力兼容。</summary>
         public bool Matches(SessionContract other) => other != null && _wire == other._wire;
 
+        /// <summary>解析对端发送的契约。解析成功只代表格式可识别，仍需比较本地契约并验证对端身份。</summary>
         public static bool TryDecode(string text, out SessionContract contract)
         {
             contract = null;

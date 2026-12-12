@@ -7,6 +7,7 @@ using Horai.Server;
 // 本地单房间宿主。所有房间调用都由 Tick 串行执行。
 sealed class BattleServer : IDisposable
 {
+    // 每条连接独立维护玩家身份、连接代次、实时包序号和快照发送器。Actor 为负表示尚未通过鉴权。
     sealed class Peer(TcpClient socket) : IDisposable
     {
         public readonly IBattleLink Link=new TcpLink(socket);
@@ -42,6 +43,7 @@ sealed class BattleServer : IDisposable
         if(peers.Remove(peer)) peer.Dispose();
     }
 
+    // 在同一轮串行处理里取得帧号、快照和哈希，避免发送过程中房间推进导致三者错位。
     void Snapshot(Peer p)
     {
         double now=clock.Elapsed.TotalSeconds;
@@ -50,9 +52,11 @@ sealed class BattleServer : IDisposable
             w.Write(t.Id); w.Write(t.Step); w.Write(t.Crc); w.Write(room.StateHash());
             for(int i=0;i<t.ChunkCount;i++) w.Write(p.Sender.ReadChunk(t.Id,i,now).ToArray());
         }));
+        // 示例已把所有分块复制进独立消息，可以结束传输。异步零拷贝发送需要持有租约直到网络写完。
         p.Sender.Complete(t.Id);
     }
 
+    // 未绑定时只接受加入请求。绑定后玩家身份来自连接，不能让输入包自行指定操作者。
     void Receive(Peer p,Kind kind,byte[] bytes)
     {
         if(p.Actor<0)
@@ -61,6 +65,7 @@ sealed class BattleServer : IDisposable
             using var r=new BinaryReader(new MemoryStream(bytes));
             int actor=r.ReadInt32();
             if(!lobby.Accept(actor,r.ReadString(),r.ReadString()) || r.ReadString()!=Game.Contract.Encode()) throw new InvalidDataException();
+            // 先预留新代次，再绑定到权威房间。中途失败可以跳号，但不能复用已发放的代次。
             ushort next=store.Next(actor);
             // 认证通过才进入占用状态，不能让新玩家提交到尚未恢复的空房间。
             if(store.Award==null && room.Phase is RoomPhase.Waiting or RoomPhase.Retained)
@@ -81,10 +86,12 @@ sealed class BattleServer : IDisposable
         if(kind!=Kind.Reliable || !PacketHeader.TryRead(bytes,1,out var header) ||
             header.ConnectionGeneration!=p.Generation || header.Flags!=PacketFlags.ReliableOrdered)
             throw new InvalidDataException();
+        // 补帧只重发已经封定的历史，不重新执行规则。历史已淘汰时明确通知对端改用快照。
         if(header.MessageType==RealtimeFrameWire.Repair)
         {
             if(!RealtimeFrameWire.TryReadRepairRange(bytes.AsSpan(PacketHeader.ByteSize),out var lo,out var hi))
                 throw new InvalidDataException();
+            // 步号上限仍是合法的最后一步。用更宽的游标避免遍历到末帧后绕回零。
             for(ulong i=lo;i<=hi;i++)
             {
                 int n=room.WriteRepair((uint)i,p.Generation,packet);
@@ -94,6 +101,7 @@ sealed class BattleServer : IDisposable
             return;
         }
         if(store.Award!=null && header.MessageType==RealtimeInputWire.Submit) { End(p); return; }
+        // 裁定只返回给提交者，双方真正执行的是 Tick 随后广播的确认帧。
         if(!room.TryWriteReply(p.Actor,bytes,true,packet,out int written)) throw new InvalidDataException();
         p.Link.Send(Kind.Reliable,packet[..written]);
     }
@@ -112,6 +120,7 @@ sealed class BattleServer : IDisposable
             throw new InvalidDataException("终局记录冲突");
     }
 
+    // 向客户端重复发送同一份已保存的结果，不在发送时再次入账。
     void End(Peer p)
     {
         var result=store.Award!;
@@ -135,6 +144,7 @@ sealed class BattleServer : IDisposable
         }
         if(Closed || store.Award!=null) return;
         if(Step==0 && room.Phase==RoomPhase.Waiting && !peers.Any(p=>p.Actor>=0)) return;
+        // 一次轮询可能封出零帧或多帧。记住旧进度，对每条连接逐步发布差集，不能只发最后一帧。
         uint before=Step;
         room.Poll(clock.Elapsed,peers.Any(p=>p.Actor>=0));
         if(Closed) return;
@@ -145,6 +155,7 @@ sealed class BattleServer : IDisposable
             {
                 for(ulong i=(ulong)before+1;i<=Step;i++)
                 {
+                    // 同一确认帧的命令顺序对所有人一致。代次和传输序号属于各自连接，因此需要分别编码。
                     int n=room.WriteFrame((uint)i,p.Generation,++p.Sequence,packet);
                     p.Link.Send(Kind.Realtime,packet[..n]);
                     if(room.TryGetStateHash((uint)i,out var hash))

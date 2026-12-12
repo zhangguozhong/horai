@@ -255,6 +255,7 @@ namespace Horai
             if (Phase == SessionPhase.Downloading) SetSnapshotBase();
         }
 
+        // 安装快照会改变后续状态的计算起点。旧时间线上的本地结果不能继续参与比对。
         private void SetSnapshotBase()
         {
             sampleBase = Driver.ConfirmedStep;
@@ -273,6 +274,7 @@ namespace Horai
             coverageLost = false;
         }
 
+        // 只采集约定步号的确认态。预测世界可能暂时领先，不能作为判定失同步的证据。
         private void Sample(uint step)
         {
             if (!verifier!.ShouldSample(step)) return;
@@ -292,6 +294,7 @@ namespace Horai
             Compare(step, verifier.Local(step, Driver.CapturedStateHash()));
         }
 
+        /// <summary>接收认证通道传来的帧末哈希。远端哈希可能先于本地确认帧到达，按帧配对后才能判断是否一致。</summary>
         public bool ObserveHash(long owner, uint step, ulong hash)
         {
             if (owner != ConnectionToken || verifier == null || !verifier.ShouldSample(step) ||
@@ -344,6 +347,7 @@ namespace Horai
         }
 
         // 确认帧回调可能发生在一批追帧中。退出驱动后才更换恢复器。
+        // 先报告分歧，再按连续异常次数和证据是否冲突决定重新取快照或停止，避免无限修正。
         private bool CorrectIfNeeded()
         {
             if (divergent.HasValue)

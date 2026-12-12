@@ -4,6 +4,7 @@ using System.Diagnostics;
 
 namespace Horai
 {
+    /// <summary>会话阶段。已连上网络时可能仍在下载或追帧，必须结合 Online 和业务准入条件判断能否操作。</summary>
     public enum SessionPhase { Online, Backoff, Connecting, AwaitingSnapshot, Downloading, CatchingUp, Failed, Closed, WaitingForRecovery }
 
     /// <summary>鉴权调用返回时的状态快照。后续可玩状态请观察 PhaseChanged。</summary>
@@ -59,7 +60,9 @@ namespace Horai
         public bool GenerationNearLimit => Generation >= ushort.MaxValue - 64;
         private long token;
         public SessionPhase Phase { get; private set; }
+        /// <summary>当前连接回调的归属令牌。创建网络回调时保存该值，不能等消息出队后才读取，否则旧连接的包可能被误认成新包。</summary>
         public long ConnectionToken { get; private set; }
+        /// <summary>标识当前快照请求。同一连接内重试也可能换令牌，交付分块前要保留发起下载时的值。</summary>
         public long SnapshotToken { get; private set; }
         public LockstepClientDriver<TRule> Driver => connection.Driver;
         private readonly SafeSignal<long> connectRequested = new SafeSignal<long>();
@@ -137,6 +140,7 @@ namespace Horai
         }
 
         // 初始连接的本地令牌为 0。线上协议仍由服务器分配严格递增的 generation。
+        /// <summary>报告指定连接断开。延迟到达的旧连接断开通知不能影响新连接。</summary>
         public void Disconnected(long owner) => Disconnected(owner, double.NaN, double.NaN);
 
         /// <summary>
@@ -260,6 +264,7 @@ namespace Horai
         public bool BeginSnapshot(long request, SnapshotTransfer transfer, uint sealedThrough) =>
             verifier == null && BeginTransfer(request, transfer, sealedThrough);
 
+        /// <summary>登记即将接收的快照。sealedThrough 是已知服务端进度，可能比快照所在的步更靠后。</summary>
         public bool BeginVerifiedSnapshot(long request, SnapshotTransfer transfer, uint sealedThrough, ulong expectedStateHash)
         {
             return verifier != null && BeginTransfer(request, transfer, sealedThrough, expectedStateHash);
@@ -292,6 +297,7 @@ namespace Horai
             return Phase == SessionPhase.Downloading && SnapshotToken == request;
         }
 
+        /// <summary>按请求、传输编号和从零开始的分块索引交付数据。收齐只代表下载完成，校验和安装仍由更新循环驱动。</summary>
         public bool Chunk(long request, uint transfer, int index, ReadOnlySpan<byte> data)
         {
             if (Phase != SessionPhase.Downloading || request != SnapshotToken) return false;
@@ -306,6 +312,7 @@ namespace Horai
             return true;
         }
 
+        /// <summary>报告本次下载失败。宿主应停止旧下载，后续只处理新的快照请求。</summary>
         public void DownloadFailed(long request)
         {
             if (request != SnapshotToken) return;
@@ -316,6 +323,7 @@ namespace Horai
             else Disconnected(ConnectionToken);
         }
 
+        /// <summary>交付一条完整的 Horai 消息。先检查连接归属，再按通道和消息类型分发，实际推进留给 Update。</summary>
         public bool Receive(long owner, ArraySegment<byte> packet, bool reliable)
         {
             if (owner != ConnectionToken)
@@ -416,6 +424,7 @@ namespace Horai
             return false;
         }
 
+        /// <summary>直接使用会话时由宿主驱动。若已使用 HoraiClient，就由客户端统一调用，避免把同一段时间累计两次。</summary>
         public int Update(double seconds, double elapsed, bool overloaded = false)
         {
             if (!(seconds >= now) || double.IsInfinity(seconds) || !(elapsed >= 0) || double.IsInfinity(elapsed))

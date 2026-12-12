@@ -38,6 +38,7 @@ namespace Horai
             return bytes.AsSpan(slot * size, size);
         }
 
+        /// <summary>只接受仍保留的指定帧。返回失败时由调用方选择更早的有效基线或重新请求快照。</summary>
         public bool TryLoad(uint tick, IFixedStepRule rule)
         {
             int slot = (int)(tick % (uint)ticks.Length);
@@ -59,6 +60,7 @@ namespace Horai
 
         public void InvalidateAll() => Array.Clear(occupied, 0, occupied.Length);
 
+        /// <summary>纠正历史后清掉旧时间线上更晚的快照，避免下次回滚又恢复到被推翻的状态。</summary>
         public void InvalidateAfter(uint tick)
         {
             for (int i = 0; i < ticks.Length; i++)

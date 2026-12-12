@@ -25,6 +25,7 @@ namespace Horai.NativeTransport
     public sealed class ProtectedKcpDatagrams : IDisposable
     {
         public const int DatagramLimit = 1200;
+        // 计算可用载荷时要扣除版本号、授权标识、序号和认证标签的长度，单位为字节。
         public const int Overhead = 1 + 16 + 8 + 16;
         public const int PayloadLimit = DatagramLimit - Overhead;
         private const int HeaderBytes = 25;
@@ -133,6 +134,7 @@ namespace Horai.NativeTransport
             return wire;
         }
 
+        /// <summary>从包头取出用于查找连接的标识。此时尚未验证数据报，不能据此更新连接状态。</summary>
         public static bool TryReadGrant(ReadOnlySpan<byte> wire, out Guid grant)
         {
             grant = default;

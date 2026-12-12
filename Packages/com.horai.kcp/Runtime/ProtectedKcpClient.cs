@@ -18,12 +18,14 @@ namespace Horai.NativeTransport
             this.protection = protection;
         }
 
+        // 在 KCP 输出数据报时统一封装，握手和确认包也经过这里。
         protected override void RawSend(ArraySegment<byte> data)
         {
             if (protection.TryProtect(data.AsSpan(), sendBuffer, out int written))
                 base.RawSend(new ArraySegment<byte>(sendBuffer, 0, written));
         }
 
+        // 无效数据报会被跳过。限制单次尝试次数，给同一线程上的其他会话留出处理时间。
         protected override bool RawReceive(out ArraySegment<byte> segment)
         {
             for (int attempt = 0; attempt < 32 && base.RawReceive(out var wire); attempt++)

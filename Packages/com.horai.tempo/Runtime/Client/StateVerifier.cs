@@ -27,6 +27,7 @@ namespace Horai
         }
 
         // Snapshot checks may still explicitly supply any step, including the initial state.
+        /// <summary>只在约定的非零步号采样。比较对象是同一局、同一可见范围下的帧末状态。</summary>
         public bool ShouldSample(uint step) => step != 0 && step % interval == 0;
 
         public VerificationResult Local(uint step, ulong hash) => Record(step, hash, remote: false);
@@ -36,6 +37,7 @@ namespace Horai
         internal VerificationResult RemoteDuringRecovery(uint step, ulong hash) =>
             Record(step, hash, remote: true, allowEviction: false);
 
+        // 重建后可以继续使用范围内的权威期望值，但本地实际值必须由新的时间线重新计算。
         internal void RetainExpected(uint first, ulong last)
         {
             int kept = 0;
@@ -69,6 +71,7 @@ namespace Horai
             return i >= 0 && At(i).Step == step ? i : ~(i + 1);
         }
 
+        // 任意一方都可以先到。历史不足、同侧证据冲突和双方计算不一致需要分别处理。
         private VerificationResult Record(uint step, ulong hash, bool remote, bool allowEviction = true)
         {
             int index = Find(step);

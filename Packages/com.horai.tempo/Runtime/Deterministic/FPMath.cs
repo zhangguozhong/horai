@@ -10,6 +10,7 @@ namespace Horai
         public static readonly FP64 Tau = FP64.FromRaw(26986075409);
 
         // atan(2^-i), in Q31.32 radians, rounded to nearest and embedded at build time.
+        // 将各轮旋转角预先量化成固定整数，避免在不同平台上调用浮点三角函数生成查表值。
         private static readonly long[] CordicAngles =
         {
             3373259426, 1991351318, 1052175346, 534100635, 268086748, 134174063, 67103403,
@@ -20,6 +21,7 @@ namespace Horai
         public static FP64 Sin(FP64 angle) { SinCos(angle, out var sin, out _); return sin; }
         public static FP64 Cos(FP64 angle) { SinCos(angle, out _, out var cos); return cos; }
 
+        /// <summary>输入为定点弧度。一次迭代过程同时求出正弦与余弦，两个值都需要时可避免重复计算。</summary>
         public static void SinCos(FP64 angle, out FP64 sin, out FP64 cos)
         {
             long z = angle.Raw % Tau.Raw;
@@ -41,6 +43,7 @@ namespace Horai
             cos = FP64.FromRaw(x);
         }
 
+        /// <summary>按坐标所在象限求方向角，参数顺序为纵坐标、横坐标。零向量按约定返回零。</summary>
         public static FP64 Atan2(FP64 y, FP64 x)
         {
             if (x.Raw == 0)
@@ -81,6 +84,7 @@ namespace Horai
         }
 
         // Floor(sqrt(raw << 32)) without floating point or heap allocation.
+        /// <summary>求非负定点数的平方根。结果在原始整数精度上向下取整。</summary>
         public static FP64 Sqrt(FP64 value)
         {
             if (value.Raw < 0)

@@ -104,6 +104,7 @@ namespace Horai.Server
         public int WriteRepair(uint step, ushort generation, Span<byte> packet) =>
             WriteRetained(step, generation, 0, true, packet);
 
+        // 环形槽位会被后来的帧覆盖。必须同时核对帧号，避免把新帧当成旧帧的补包发出。
         private int WriteRetained(uint step, ushort generation, ushort transportSequence, bool reliable,
             Span<byte> packet)
         {
@@ -147,6 +148,7 @@ namespace Horai.Server
             return stream.ToArray();
         }
 
+        /// <summary>恢复发布进度与留存帧，接管后仍可为窗口内的缺口生成补包。</summary>
         public static RealtimeFramePublisher RestoreCheckpoint(ReadOnlySpan<byte> data)
         {
             if (data.Length < 24 + DigestBytes || BinaryPrimitives.ReadUInt32LittleEndian(data) != CheckpointMagic ||

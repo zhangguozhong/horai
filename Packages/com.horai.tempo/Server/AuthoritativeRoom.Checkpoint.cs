@@ -33,6 +33,7 @@ namespace Horai.Server
             var sequences = new List<uint>();
             for (int actor = 0; actor < actorCount; actor++)
             {
+                // 最高序号只能标出窗口右端。还要保存位图，接管后才能区分乱序到达的新请求和已处理过的重发。
                 uint high = highestSequence[actor];
                 writer.Write(high);
                 foreach (ulong word in dedupBits[actor]) writer.Write(word);
@@ -41,6 +42,7 @@ namespace Horai.Server
                 if (tracked[actor] != null)
                     foreach (var record in tracked[actor].Values)
                         if (high - record.Sequence < DeduplicationWindow) sequences.Add(record.Sequence);
+                // 用序号固定写入顺序，让内容相同的记录生成相同字节和摘要。
                 sequences.Sort();
                 writer.Write(sequences.Count);
                 foreach (uint sequence in sequences)

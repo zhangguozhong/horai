@@ -45,6 +45,7 @@ namespace Horai.Server
     // In-memory, single-writer sequencer. Submission order is the same-step order.
     public sealed partial class AuthoritativeRoom : IRoomCommandHandler
     {
+        /// <summary>按每个玩家的请求序号计算窗口。即使同一帧提交多条命令，每个不同的序号也各占一个位置。</summary>
         public const int DeduplicationWindow = 4096;
         private const int BitmapWords = DeduplicationWindow / 64 + 1;
 
@@ -144,6 +145,7 @@ namespace Horai.Server
                 RecordSequence(actor, sequence);
                 return expiration;
             }
+            // 允许客户端的帧估计稍微领先。通过这道检查不会预约未来帧，实际执行步由封帧决定。
             if (submitStep > nextStep + (uint)maxLeadSteps)
                 return new RoomCommandDecision(RoomCommandStatus.AheadOfWindow);
             if (AdmittedCommands >= matchCommandLimit || count == pending.Length || actorCommands[actor] >= commandsPerActorPerStep)
@@ -175,6 +177,7 @@ namespace Horai.Server
         }
 
         // The final frame stays available for repair and command queries until the room is released.
+        /// <summary>尝试封出下一帧。单局帧号用尽时返回 false，宿主应结束推进，避免从零重新编号。</summary>
         public bool TrySeal(out ConfirmedFrame frame)
         {
             if (SealedStep == uint.MaxValue)
@@ -205,6 +208,7 @@ namespace Horai.Server
             return written;
         }
 
+        // 这里的执行记录说明输入已进入确认帧。技能是否成功由规则判定，奖励是否入账还需看结算结果。
         private void Commit(uint step)
         {
             for (int i = 0; i < count; i++)
@@ -223,6 +227,7 @@ namespace Horai.Server
 
         private bool ValidActor(int actor) => (uint)actor < (uint)actorCount;
 
+        // 房间按接纳顺序组装命令。同帧操作发生冲突时，各端必须使用同一份有序列表。
         private void Enqueue(int actor, uint sequence, int action, int argument)
         {
             AdmittedCommands++;

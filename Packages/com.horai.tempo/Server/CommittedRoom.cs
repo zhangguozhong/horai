@@ -294,6 +294,7 @@ namespace Horai.Server
             return result;
         }
 
+        /// <summary>在候选副本上封帧、运行规则并保存检查点。宿主只能广播成功提交的帧。</summary>
         public ConfirmedFrame CommitNext(double serverSealTime)
         {
             RequireCurrent();
@@ -329,6 +330,7 @@ namespace Horai.Server
         // 仅在房间邮箱同步调用期间借用，只读切片不交给外部传输。
         internal ReadOnlySpan<byte> BorrowSnapshot() { RequireCurrent(); return state; }
 
+        /// <summary>复制最近一次提交的玩法状态，调用方持有的字节不受后续提交复用数组的影响。</summary>
         public byte[] Snapshot() { RequireCurrent(); return (byte[])state.Clone(); }
 
         public int WriteProgress(ushort generation, Span<byte> packet)

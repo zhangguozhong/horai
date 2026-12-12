@@ -193,6 +193,7 @@ namespace Horai
         }
 
         // 服务端为这次传输分配 ID，并声明基准帧、字节数、块数和校验值。重试可借用上次的数组，但必须从空分块标记重新接收。
+        /// <summary>为一次快照传输建立接收状态。同组重试可以复用数组，但必须重新收齐本次传输的分块。</summary>
         public bool Begin(uint id, uint step, int length, int chunks, uint checksum, double now)
         {
             Saturated = false;
@@ -248,6 +249,7 @@ namespace Horai
             }
             spareSnapshot = null;
             spareReceived = null;
+            // 沿用首次下载的截止时间，避免反复重试让恢复无限延期。
             deadline ??= now + timeout;
             transfer = id;
             baseStep = cursor = step;
@@ -258,6 +260,7 @@ namespace Horai
             return true;
         }
 
+        /// <summary>放弃本次传输并返回是否还有重试机会。下一次下载需要新的传输标识。</summary>
         public bool FailTransfer(double now)
         {
             if (snapshot == null && !installed)
@@ -282,6 +285,7 @@ namespace Horai
             int expected = Math.Min(chunkSize, snapshot.Length - offset);
             if (bytes.Length != expected)
                 return false;
+            // 重复分块只有在字节完全一致时才视为成功，不能重复扣减剩余块数。
             if (received[index])
                 return bytes.SequenceEqual(snapshot.AsSpan(offset, expected));
 
@@ -291,6 +295,7 @@ namespace Horai
             return true;
         }
 
+        /// <summary>暂存快照之后的确认帧。下载期间允许先收到后面的帧，安装后仍要从基准帧的下一步依次执行。</summary>
         public bool Buffer(uint step, ReadOnlySpan<OrderedCommand> commands, double now)
         {
             if (!HasBudget(now) || (snapshot == null && !installed) || step <= cursor || step - cursor > (uint)frameWindow)
@@ -399,6 +404,7 @@ namespace Horai
             }
         }
 
+        /// <summary>轮询分块校验与状态安装进度。CRC 用于检查快照字节，玩法状态的一致性还需要对照同帧哈希。</summary>
         public SnapshotInstallStatus PollInstallRealtime<TRule>(LockstepClientDriver<TRule> driver, double now,
             bool background = true) where TRule : class, IFixedStepRule =>
             PollInstallRealtime(driver, now, background, null);
@@ -460,6 +466,7 @@ namespace Horai
             where TRule : class, IFixedStepRule =>
             PollInstallRealtime(driver, now, false) == SnapshotInstallStatus.Installed;
 
+        /// <summary>按本次预算消费连续确认帧，遇到缺口就停下。返回实际推进步数，供调用方分摊追帧开销。</summary>
         public int AdvanceRealtime<TRule>(LockstepClientDriver<TRule> driver, int budget, double now)
             where TRule : class, IFixedStepRule
         {
@@ -485,6 +492,7 @@ namespace Horai
         }
 
         // 用服务端进度检查追帧是否完成，区分“快照装好了”和“已经追到可以继续实时推进的位置”。
+        /// <summary>检查确认游标是否追上服务端进度、暂存帧是否耗尽，并让驱动完成恢复。</summary>
         public bool TryCompleteRealtime<TRule>(LockstepClientDriver<TRule> driver, uint progress, double now)
             where TRule : class, IFixedStepRule
         {
@@ -496,6 +504,7 @@ namespace Horai
             return true;
         }
 
+        // 进度通知可能晚于帧数据。扫描范围要覆盖已收到的最远帧，同时限制向未知区域探查的步数。
         private ulong GapLimit(uint after, uint progress, double now)
         {
             if (!HasBudget(now) || !installed || after != cursor)

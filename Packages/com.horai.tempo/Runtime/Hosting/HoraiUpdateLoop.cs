@@ -10,12 +10,14 @@ namespace Horai
         private Action pump;
         private Action<double, double> renderFrame;
 
+        /// <summary>每个渲染帧先收包再推进。回调已调用 HoraiClient.Update 时，不要从另一个组件再次驱动同一会话。</summary>
         public void Bind(Action pollTransport, Action<double, double> advanceAndPresent)
         {
             pump = pollTransport ?? throw new ArgumentNullException(nameof(pollTransport));
             renderFrame = advanceAndPresent ?? throw new ArgumentNullException(nameof(advanceAndPresent));
         }
 
+        /// <summary>离局时解除两个回调。会话和网络连接仍由创建它们的宿主释放。</summary>
         public void Unbind()
         {
             pump = null;

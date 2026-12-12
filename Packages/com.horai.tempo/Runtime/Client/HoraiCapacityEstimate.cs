@@ -198,6 +198,7 @@ namespace Horai
             ResidentBytes = resident;
             CommitExtraBytes = commit;
             RecoveryExtraBytes = recovery;
+            // 按提交和恢复同时发生估算容量，实际进程占用还会受到对象开销和分配器的影响。
             ConcurrentPeakBytes = checked(resident + commit + recovery);
         }
     }

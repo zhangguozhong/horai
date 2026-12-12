@@ -22,7 +22,9 @@ namespace Horai
         public readonly byte Version;
         public readonly PacketFlags Flags;
         public readonly byte MessageType;
+        // 连接换代后拒收旧连接留下的包。此代次与下面的逐包序号分别维护。
         public readonly ushort ConnectionGeneration;
+        // 只用于当前代次的不可靠有序通道。它可以回绕，不能拿来当逻辑帧号或业务请求号。
         public readonly ushort TransportSequence;
         public readonly ushort PayloadLength;
 
@@ -39,6 +41,7 @@ namespace Horai
             PayloadLength = payloadLength;
         }
 
+        /// <summary>将逻辑头写到目标起始位置。载荷紧随 ByteSize 个头部字节，外层传输还需预留自己的开销。</summary>
         public void Write(Span<byte> destination)
         {
             if (destination.Length < ByteSize || !IsValid(Version, Flags, MessageType, TransportSequence, PayloadLength))
@@ -54,6 +57,7 @@ namespace Horai
 
         // Expects one authenticated packet with any external authentication tag already removed.
         // 适配器先验证外层报文，再交给这里检查逻辑头和长度；连接代次用于区分重连前后的包。
+        /// <summary>核对完整包的协议版本、标志和长度。通过后仍需由连接层核验玩家权限、代次及通道。</summary>
         public static bool TryRead(ReadOnlySpan<byte> packet, byte expectedVersion, out PacketHeader header)
         {
             header = default;

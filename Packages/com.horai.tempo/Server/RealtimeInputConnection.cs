@@ -42,6 +42,7 @@ namespace Horai.Server
             this.generation = generation;
         }
 
+        /// <summary>只接受更大的连接代次，避免迟到的绑定请求把玩家切回旧连接。</summary>
         public bool RebindGeneration(ushort nextGeneration)
         {
             if (nextGeneration <= generation)
@@ -68,6 +69,7 @@ namespace Horai.Server
             RoomCommandDecision decision;
             uint sequence;
             bool submit = header.MessageType == RealtimeInputWire.Submit;
+            // 恢复查询携带原始输入以核对请求内容。查询只读取已有裁定，不能把缺失记录当成一次新提交。
             bool recovery = header.MessageType == RealtimeInputWire.RecoveryQuery;
             if (recovery && (!recoveryEvidence || reply.Length < RealtimeInputWire.RecoveryRulingPacketBytes))
                 return false;

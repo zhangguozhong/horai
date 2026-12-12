@@ -55,6 +55,7 @@ namespace Horai
         public long ExportFailures { get; private set; }
 
         // 仅在驱动线程调用。失败既不重试也不改变网络状态，防止观测故障制造断线。
+        /// <summary>导出当前会话的一份指标快照。采集器抛出异常或在回调中再次导出时返回 false。</summary>
         public bool TryExportMetrics(IHoraiMetricsSink<ClientMetricsSnapshot> sink)
         {
             if (sink == null) throw new ArgumentNullException(nameof(sink));

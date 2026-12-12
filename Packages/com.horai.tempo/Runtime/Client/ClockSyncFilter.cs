@@ -42,6 +42,7 @@ namespace Horai
                 }
                 ranked[j] = samples[i];
             }
+            // 取往返时间最短的四分之一样本并向上取整，减少排队延迟对时钟偏移估算的影响。
             int take = (count + 3) / 4;
             double sumOffset = 0, sumRtt = 0;
             for (int i = 0; i < take; i++)

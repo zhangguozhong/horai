@@ -139,6 +139,7 @@ namespace Horai
         }
 
         // 描述当前准入条件，不保证任意目标步或参数都合法。
+        /// <summary>读取此刻的连接、输入和校验进度。可提交与可预测是不同条件，存储可用仅表示当前没有已知故障。</summary>
         public ClientHealth GetHealthSnapshot()
         {
             bool submit=pending!=null && Phase==SessionPhase.Online && !pending.Full &&
@@ -162,6 +163,7 @@ namespace Horai
             Phase != SessionPhase.Online || Session.Driver.RecoveryPending ? HoraiHealth.Recovering :
             pending?.Full == true || Session.GenerationNearLimit ? HoraiHealth.Degraded : HoraiHealth.Healthy;
 
+        /// <summary>按原序号查询本地记录。未找到时可能是历史已淘汰，不能据此重新发起同一笔业务。</summary>
         public bool TryGetInputStatus(uint sequence, out InputStatus status)
         {
             status = default;
@@ -205,11 +207,13 @@ namespace Horai
         public bool TryQueueAcknowledgements(ReadOnlySpan<uint> sequences) =>
             !transferring && !tracing && pending?.Writer != null && pending.AcknowledgeBatch(sequences);
 
+        /// <summary>查看最早一条可交付结果，不移出队列。业务持久化完成后再确认，否则重启可能丢失待处理结果。</summary>
         public bool TryPeekResult(out RealtimeInputRequest input, out InputRuling ruling)
         {
             return TryPeekResultAt(0,out input,out ruling);
         }
 
+        /// <summary>按从零开始的队列位置查看结果。后台写入时，只开放已经落盘且由 Update 发布的部分。</summary>
         public bool TryPeekResultAt(int index, out RealtimeInputRequest input, out InputRuling ruling)
         {
             input = default;
@@ -240,6 +244,7 @@ namespace Horai
         public bool AcknowledgeResults(ReadOnlySpan<uint> sequences) =>
             !transferring && pending != null && pending.Writer == null && pending.AcknowledgeBatch(sequences);
 
+        /// <summary>同步模式下确认一条队首结果。后台模式改用 TryQueueAcknowledgements。</summary>
         public bool AcknowledgeResult(uint sequence) => !transferring && pending?.Writer == null && pending?.Acknowledge(sequence) == true;
 
         /// <summary>仅在接收网络输入和第一次提交前启用。提供可信最新日志或新局的空字节。
@@ -349,6 +354,7 @@ namespace Horai
         public bool TryRestoreInputState(ReadOnlySpan<byte> state) =>
             pending != null && pending.SaveJournal == null && pending.TryRestoreState(inputDomain, state, now);
 
+        /// <summary>每个渲染帧调用一次，传入单调时间和本次经过的秒数。断线期间仍要驱动，才能处理退避、恢复和待定请求。</summary>
         public int Update(double seconds, double elapsed, bool overloaded = false)
         {
             if (updating) return 0;
@@ -365,18 +371,22 @@ namespace Horai
             finally { updating = false; }
         }
 
+        /// <summary>用本次重连令牌、已核验的原身份和更大连接代次接管。恢复流程启动后仍需等待快照和追帧。</summary>
         public AuthenticationResult Reconnect(long owner, SessionIdentity authenticated, SessionContract remote,
             ushort generation, Func<ArraySegment<byte>, bool, bool> send) =>
             Session.ValidateReconnectIdentity(owner, authenticated)
                 ? Session.AuthenticatedDetailed(owner, generation, send, remote)
                 : new AuthenticationResult(false, false, Phase);
 
+        /// <summary>为当前请求登记传输元数据和同一帧的权威哈希。成功后按分块编号向 Session.Chunk 交付内容。</summary>
         public bool BeginVerifiedSnapshot(long request, SnapshotTransfer transfer, uint sealedThrough, ulong expectedStateHash) =>
             Session.BeginVerifiedSnapshot(request, transfer, sealedThrough, expectedStateHash);
 
+        /// <summary>在线时直接安装已授权的完整状态。下载恢复期间请走 BeginVerifiedSnapshot 和分块接口。</summary>
         public bool InstallVerifiedSnapshot(long owner, uint step, ReadOnlySpan<byte> state, ulong expectedStateHash) =>
             Session.InstallVerifiedSnapshot(owner, step, state, expectedStateHash);
 
+        /// <summary>停止会话驱动。使用后台日志时，复用日志路径前还要等待 FlushJournalAsync 完成。</summary>
         public void Dispose() => Session.Dispose();
     }
 }

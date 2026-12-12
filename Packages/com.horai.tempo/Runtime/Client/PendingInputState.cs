@@ -28,6 +28,7 @@ namespace Horai
             internal Exception? Error { get { lock(gate) return error; } }
             internal long Issued => issued; // 只由驱动线程读取
 
+            // 保留正在写入的版本，并让最新完整镜像替换尚未开写的版本。每个请求仍按自己的版本等待发布。
             internal void Schedule(byte[] image)
             {
                 lock (gate)
@@ -75,6 +76,7 @@ namespace Horai
         private int heldAcks;
         private void Defer(Action publish) => deferred.Enqueue((Writer!.Issued,publish));
 
+        // 在驱动线程按顺序发布已落盘的操作。工作线程只写数据，不直接触发发送和业务回调。
         private void PublishDurable()
         {
             if (Writer == null || disposed || JournalError != null) return;
@@ -105,6 +107,7 @@ namespace Horai
             Defer(() =>
             {
                 ref var entry=ref entries[index];
+                // 排队期间原请求可能已经结束，槽位也可能已分给另一条输入。先核对身份再修改等待标志。
                 if (entry.Original.Sequence!=input.Sequence) return;
                 entry.Waiting=false;
                 if (first) TraceEvent?.Invoke(HoraiTraceKind.Persisted,input.Sequence,InputDisposition.Unknown);

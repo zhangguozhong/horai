@@ -7,6 +7,7 @@ namespace Horai
     // 客户端与权威房间共用规范化状态的 FNV-1a。仅用于一致性比对，不能代替传输鉴权。
     public static class SavedStateHash
     {
+        /// <summary>按快照字节顺序计算一致性哈希。相同逻辑状态要写出相同字节，哈希不能代替消息认证。</summary>
         public static ulong Compute(ReadOnlySpan<byte> bytes)
         {
             ulong hash = 14695981039346656037UL;
@@ -179,6 +180,7 @@ namespace Horai
 
         // Copies the transport's borrowed command span directly into the preallocated receive ring.
         // 网络层的命令缓冲可被下一个包覆盖；把有效帧复制到接收环，等待前面缺失的帧补齐。
+        /// <summary>只缓存指定步的有序命令。后面的帧可以先到，但必须等中间缺口补齐后才能连续执行。</summary>
         public bool Receive(uint step, ReadOnlySpan<OrderedCommand> commands)
         {
             if (!CanReceive(step, out int slot) || commands.Length > commandsPerFrame)
@@ -199,6 +201,7 @@ namespace Horai
         }
 
         // 只消费从 LastStep 之后连续到达的帧。每步把这一帧的有序命令交给规则，再保存该步结束后的状态。
+        /// <summary>在本次预算内连续执行已收齐的帧，返回实际推进步数。遇到缺帧就停，空命令帧仍可执行。</summary>
         public int Advance(int maxSteps)
         {
             EnsureUsable();
@@ -228,6 +231,7 @@ namespace Horai
             return count;
         }
 
+        /// <summary>把当前确认态复制到另一个规则实例。预测从这个起点重新计算，不能共享可变状态。</summary>
         public void CopyLatestStateTo(IFixedStepRule destination)
         {
             EnsureUsable();
@@ -289,6 +293,7 @@ namespace Horai
             ResetQueue(step);
         }
 
+        // 安装候选状态失败后，尝试恢复最近的有效状态。恢复本身失败时必须停止使用这个世界。
         private void RollbackToLastStep(Exception cause)
         {
             try
@@ -369,6 +374,7 @@ namespace Horai
 
         private ulong ComputeSample() => SavedStateHash.Compute(sampleBytes);
 
+        /// <summary>取回异步哈希和采集时的帧号。后台任务结束时游戏可能已推进，不能拿当前帧号给结果配对。</summary>
         public bool TryTakeCapturedHash(out uint step, out ulong hash)
         {
             EnsureUsable();
