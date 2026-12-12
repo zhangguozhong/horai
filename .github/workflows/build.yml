@@ -1,0 +1,40 @@
+name: Horai CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      LIBRARY: Packages/com.horai.tempo/DotNet~/Horai.csproj
+      TEMPLATE: Templates/Battle/BattleServer.csproj
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build Horai
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
+          dotnet build "$LIBRARY" -c Release
+
+      - name: Pack Horai
+        run: dotnet pack "$LIBRARY" -c Release --no-build -o "$RUNNER_TEMP/feed"
+
+      # 只从本次生成的包还原，避免同版本的历史缓存掩盖打包遗漏。
+      - name: Build battle server from local package
+        run: |
+          dotnet restore "$TEMPLATE" --source "$RUNNER_TEMP/feed" --packages "$RUNNER_TEMP/packages"
+          dotnet build "$TEMPLATE" -c Release --no-restore
