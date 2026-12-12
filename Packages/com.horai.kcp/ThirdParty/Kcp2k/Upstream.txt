@@ -1,0 +1,3 @@
+https://github.com/MirrorNetworking/kcp2k
+66efda6686f649838d42f078fbaabf56ac449de4
+Local patch: optional receive buffer capacity and protected access to the last datagram endpoint.

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>Horai</AssemblyName>
+    <RootNamespace>Horai</RootNamespace>
+    <PackageId>Horai</PackageId>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <Version>0.1.0</Version>
+    <Description>Reusable fixed-step frame synchronization, prediction, rollback and recovery.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Runtime/**/*.cs" />
+    <None Include="../Server/*.cs" Pack="true" PackagePath="build/Server/" />
+    <None Include="Horai.targets" Pack="true" PackagePath="build/" />
+    <None Include="../README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

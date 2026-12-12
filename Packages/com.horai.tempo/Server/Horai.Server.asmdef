@@ -1,0 +1,11 @@
+{
+  "name": "Horai.Server",
+  "references": [
+    "Horai"
+  ],
+  "noEngineReferences": true,
+  "autoReferenced": false,
+  "defineConstraints": [
+    "UNITY_EDITOR || BATTLESYNC_INCLUDE_SERVER"
+  ]
+}

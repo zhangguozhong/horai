@@ -1,0 +1,16 @@
+{
+  "name": "Horai.NativeTransport",
+  "references": [
+    "Horai.Kcp2k",
+    "Horai"
+  ],
+  "noEngineReferences": true,
+  "autoReferenced": false,
+  "excludePlatforms": [
+    "WebGL"
+  ],
+  "overrideReferences": true,
+  "precompiledReferences": [
+    "BouncyCastle.Cryptography.dll"
+  ]
+}

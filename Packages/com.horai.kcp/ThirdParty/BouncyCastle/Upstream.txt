@@ -1,0 +1,3 @@
+BouncyCastle.Cryptography 2.7.0, NuGet netstandard2.0 asset
+https://www.nuget.org/packages/BouncyCastle.Cryptography/2.7.0
+d61c1f2ba929a230a58e101ccd850e21f2675fa6b9814ec279633e8a089c3495  Packages/com.horai.kcp/ThirdParty/BouncyCastle/BouncyCastle.Cryptography.dll

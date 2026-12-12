@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup Condition="'$(HoraiIncludeServer)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)Server/*.cs" LinkBase="Horai/Server" />
+  </ItemGroup>
+</Project>
