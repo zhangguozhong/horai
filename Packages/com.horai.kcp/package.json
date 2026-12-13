@@ -1,9 +1,9 @@
 {
   "name": "com.horai.kcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "Horai KCP",
   "unity": "2022.3",
   "dependencies": {
-    "com.horai.tempo": "0.2.0"
+    "com.horai.tempo": "0.3.0"
   }
 }

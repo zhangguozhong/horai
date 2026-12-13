@@ -1,0 +1,8 @@
+{
+  "name": "com.horai.ble",
+  "version": "0.3.0",
+  "displayName": "Horai BLE",
+  "description": "Optional authenticated BLE datagrams for macOS with a managed driver and native Swift source.",
+  "unity": "2022.3",
+  "files": ["Runtime", "Runtime.meta", "Native~", "README.md", "README.md.meta", "package.json.meta"]
+}

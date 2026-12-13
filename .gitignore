@@ -44,3 +44,9 @@
 !/README.md
 !/Packages/com.horai.tempo/README.md
 !/Packages/com.horai.kcp/ThirdParty/BouncyCastle/LICENSE.md
+
+!/Verification/
+!/Packages/com.horai.ble/
+
+!/Packages/com.horai.ble/Native~/
+!/Packages/com.horai.ble/README.md

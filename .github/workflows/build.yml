@@ -30,6 +30,9 @@ jobs:
           dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
           dotnet build "$LIBRARY" -c Release
 
+      - name: Verify delivery, playback, diagnostics and fault replay
+        run: dotnet run --project Verification/Verify.csproj -c Release
+
       - name: Pack Horai
         run: dotnet pack "$LIBRARY" -c Release --no-build -o "$RUNNER_TEMP/feed"
 
@@ -38,3 +41,21 @@ jobs:
         run: |
           dotnet restore "$TEMPLATE" --source "$RUNNER_TEMP/feed" --packages "$RUNNER_TEMP/packages"
           dotnet build "$TEMPLATE" -c Release --no-restore
+
+      - name: Verify package boundary
+        run: python3 Verification/package.py "$RUNNER_TEMP/feed"
+
+  mac-ble:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify optional BLE adapter offline
+        run: |
+          dotnet new globaljson --sdk-version 8.0.100 --roll-forward latestFeature
+          bash Packages/com.horai.ble/Native~/macOS/test.sh

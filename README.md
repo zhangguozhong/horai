@@ -52,6 +52,14 @@ https://github.com/zhangguozhong/horai.git?path=/Packages/com.horai.tempo#main
 https://github.com/zhangguozhong/horai.git?path=/Packages/com.horai.kcp#main
 ```
 
+### 可选的蓝牙辅助通道
+
+仅在需要 macOS 13+ 近距离通信时添加。应用的 asmdef 引用 `Horai.Ble`，按[原生插件接入说明](Packages/com.horai.ble/README.md)编译、嵌入并签署动态库。房间发现、身份校验和初始密钥交付仍由原网络处理。不要向未支持的平台申请权限。未授权、蓝牙关闭或超出载荷上限时保留主链路。
+
+```text
+https://github.com/zhangguozhong/horai.git?path=/Packages/com.horai.ble#main
+```
+
 ### .NET 游戏服务器
 
 在仓库根目录用 .NET 8 SDK 构建 NuGet 包，或从团队已有的包源获取同版本的 Horai。只有负责制包的一方需要检出仓库。
@@ -67,7 +75,7 @@ dotnet pack Packages/com.horai.tempo/DotNet~/Horai.csproj -c Release -o ./feed
   <HoraiIncludeServer>true</HoraiIncludeServer>
 </PropertyGroup>
 <ItemGroup>
-  <PackageReference Include="Horai" Version="[0.2.0]" />
+  <PackageReference Include="Horai" Version="[0.3.0]" />
 </ItemGroup>
 ```
 
@@ -226,3 +234,36 @@ public static class BattleHost
 完整的消息分流可参考[服务端示例](Templates/Battle/Server/BattleServer.cs)和[客户端示例](Templates/Battle/Shared/Player.cs)。包含手牌、迷雾等隐藏信息的玩法应先按权限生成可见视图，不能把完整世界快照发送给无权读取的客户端。
 
 想在同一台电脑上体验完整流程，参阅[本机双客户端启动教程](Templates/Battle/README.md)。
+
+## 接入多通道与弱网处理
+
+这些接口随 0.3.0 核心 `Horai.dll` 提供。只使用一种网络时可直接沿用原有发送方法。两个适配包均可选。开发分支联调请从同一检出目录用 **Add package from disk** 选择各包的 `package.json`，服务端从同一目录制包。只有对应版本合入主分支后才使用上面的 `#main` 地址。
+
+### 传输与确认
+
+1. 在网络层为同一会话代次、席位和逻辑流分配从 1 递增的序号。换代时先拒绝旧连接，再重建窗口，序号耗尽前换代。辅助链路临时断开无需清空窗口。
+2. 每条链路各自实现 `IDatagramPath.TrySend`。返回前完成消费或复制，遇到背压或断开返回 false。调用 `MultiPath.Send(packet, primary, auxiliary)` 同步尝试两条路径。返回位标志只代表本地发送结果。每条路径须各自鉴权，同一操作携带相同业务序号。
+3. 收包后先校验会话、代次、身份、长度及内容，再用共享的 `DeliveryWindow.Accept` 去重。该窗口覆盖最高已见序号和前 63 个序号。只保留最新状态的流传 false，允许迟到的独立事件传 true。需要严格顺序时，先缓存，再按连续前缀执行。不要把最高已见序号当作累计确认。
+4. 对不能漏掉的操作，使用独立的 `InputOutbox<T>` 和 `AckPrefix`。接收方先检查能否可靠入队，入队成功再调用 `Mark`。仅将 `Through` 回传给 `Acknowledge`。在途序号跨度限制在 64 以内。队列满时保留旧操作，暂停提交或触发恢复。发送方用 `TryRead(0, ...)` 取最老未确认输入，按项目时钟随新包重带或单独重试，直到得到确认或进入恢复。裁定与结算另用业务幂等键。
+
+以下方法由项目在更新循环内调用。`next` 和 `window` 须跨帧保留。时间单位为秒，`edge` 表示操作发生变化。
+
+```csharp
+static bool ShouldSend(double now, bool edge, ref double next)
+    => Horai.InputDelivery.TrySchedule(now, 0.02, edge, ref next);
+
+static bool FirstCopy(ref Horai.DeliveryWindow window, uint sequence)
+    => window.Accept(sequence, allowLate: true) == Horai.SeqDecision.Accept;
+```
+
+### 播放与插值
+
+为每条表现时间轴创建一次 `new Horai.PlaybackClock(stepMilliseconds: 10)`。10 毫秒是 100 Hz 的示例。每次调用 `clock.Advance(deltaSeconds, contiguousTail, available, brake, out int due)`，返回本次可显示的步数。队尾只计连续确认帧，`available` 包括已确认且尚未显示的历史。可用步不足时记下 `due - shown`。按顺序消费，禁止跳过缺帧。启用 `brake` 可在短暂缺包时放慢显示。
+
+使用 `clock.Fraction` 在相邻已确认位置间插值，缺帧时停在最新位置。收到快照、切换场景或重连换代时清空旧表现历史并调用 `clock.Reset(startupSteps)`。插值结果不得写回规则或参与哈希。
+
+### 诊断和本地回放
+
+- 每局每条逻辑流创建一份 `NetworkTrace`，按本机单调微秒记录事件。通过 `TryElapsed` 计算同一序号的时间差，`Percentile` 对指定阶段的 Value 取最近秩分位数。导出要记录样本数与 `Overwritten`，覆盖后无法保证仍保留最早的发送记录。双端按局、席位和序号关联，不直接相减两台设备的本地时间。
+- 测试使用 `ReplayLink<T>`。先用 `AdvanceTo` 设置虚拟微秒时间，再用 `Schedule` 注入延迟、丢包或重复，最后调用 `TryReceive`。载荷由调用方保持不可变。队列满时让测试失败，避免混入模拟丢包统计。可参考[丢失末包后的恢复示例](Verification/Recovery.cs)。
+- 执行 `dotnet run -c Release --project Verification/Verify.csproj` 验证核心。可选蓝牙适配器在 macOS 上执行 `bash Packages/com.horai.ble/Native~/macOS/test.sh`，离线检查不申请蓝牙权限。
